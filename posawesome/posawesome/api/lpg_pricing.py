@@ -18,8 +18,10 @@ If multiple tiers match, the one with the highest min_qty wins
 
 from __future__ import annotations
 
+import json
+
 import frappe
-from frappe.utils import flt, getdate, today
+from frappe.utils import flt, get_datetime, getdate, today
 
 
 ALL_GROUPS = "All Customer Groups"
@@ -216,6 +218,62 @@ def _policy_enabled() -> bool:
 _LPG_PRICED_GROUPS = {"Retail", "Bulk", "Industrial", "Wholesale", "Commercial"}
 
 
+def _is_lmd_till(pos_profile: str | None) -> bool:
+    """posa-0049 -- Last-Mile Delivery tills are POS Profiles named 'LMD - <plant>' (Sungas 0069)."""
+    return str(pos_profile or "").startswith("LMD - ")
+
+
+def _num(v) -> float:
+    """Version logs store formatted currency ('\u20a6 4,500.00')."""
+    return flt("".join(ch for ch in str(v or "") if ch.isdigit() or ch in ".-") or 0)
+
+
+def tier_rates_between(tier: dict, start, end) -> set[float]:
+    """posa-0049 -- every rate a tier row carried between `start` and `end`, from its change history
+    (Version log; the tier doctype tracks changes). Tiers are edited in place by Price Change Requests,
+    so the rate at a past moment is the 'old' value of the first change after it."""
+    start, end = get_datetime(start), get_datetime(end)
+    versions = frappe.get_all(
+        "Version",
+        filters={"ref_doctype": "LPG Outlet Price Tier", "docname": tier["name"], "creation": [">", start]},
+        fields=["data", "creation"], order_by="creation asc")
+    rates, current = set(), None
+    for v in versions:
+        try:
+            changed = json.loads(v.data or "{}").get("changed") or []
+        except ValueError:
+            continue
+        for field, old, new in changed:
+            if field == "rate":
+                if current is None:
+                    rates.add(_num(old))
+                current = _num(new)
+                if get_datetime(v.creation) <= end:
+                    rates.add(current)
+    if current is None:
+        rates.add(flt(tier["rate"]))
+    return rates
+
+
+def _lmd_paid_rate(doc, row, customer_group: str, cf: float) -> float | None:
+    """posa-0049 -- an LMD till line keeps the rate the customer paid when that rate WAS the ERP tier
+    price (of the plant that priced it) between quote and payment; otherwise today's tier applies."""
+    paid = flt(getattr(row, "lmd_paid_rate", 0) or 0)
+    if not (_is_lmd_till(getattr(doc, "pos_profile", None)) and paid > 0 and getattr(doc, "lmd_priced_from", None)):
+        return None
+    territory = getattr(doc, "lmd_price_territory", None) or _get_pos_profile_territory(doc.pos_profile)
+    tier = find_applicable_tier(row.item_code, customer_group, territory,
+                                flt(getattr(row, "qty", 0) or 0) * cf)
+    if not tier:
+        return None
+    end = getattr(doc, "lmd_priced_to", None) or doc.lmd_priced_from
+    allowed = {flt(r * cf, 2) for r in tier_rates_between(tier, doc.lmd_priced_from, end)}
+    if flt(paid, 2) not in allowed:
+        # Not a price ERP ever had in that window: price at today's tier (LMD flags the gap for Finance).
+        return None
+    return paid
+
+
 def apply_tiered_pricing(doc, method=None):
     """
     Document-level entry. Iterates rows of doc.items and overrides `rate`
@@ -294,6 +352,9 @@ def apply_tiered_pricing(doc, method=None):
                 missing.append((row.item_code, f"tier {tier['name']} has rate=0"))
                 continue
             tier_rate = flt(tier_rate * cf, 2)
+            locked = _lmd_paid_rate(doc, row, customer_group, cf)
+            if locked is not None:
+                tier_rate = locked  # posa-0049: the sale price is the price at payment
 
             if flt(getattr(row, "rate", 0)) != tier_rate:
                 row.price_list_rate = tier_rate
@@ -301,7 +362,7 @@ def apply_tiered_pricing(doc, method=None):
                 any_rate_changed = True
                 if hasattr(row, "posa_offers"):
                     existing = row.posa_offers or ""
-                    marker = f"LPG-Tier:{tier['name']}"
+                    marker = f"LPG-Tier:{tier['name']}" + (" (LMD paid price)" if locked is not None else "")
                     if marker not in existing:
                         row.posa_offers = (existing + "," + marker).strip(",")
 
