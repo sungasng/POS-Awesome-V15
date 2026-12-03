@@ -2,6 +2,10 @@
 
 All notable changes.
 
+Sungas posa-0049 — December 2026
+### ✨ Features
+- LMD till receipts keep the price the customer paid: on `LMD - <plant>` tills a line with LMD Paid Rate keeps it when it was the pricing plant's tier price between quote and payment (from the tier's change history); otherwise today's tier applies. Walk-in tills unchanged — see `docs/features/03_lmd_paid_price.md`
+
 Sungas posa-0048 — November 2026
 ### 🐞 Bug Fixes
 - till tiles and the quantity limit now use stock available now (recorded less till sales not yet closed), so a plant cannot sell the same kg twice before the till closes — see `docs/features/02_stock_available_now.md`

@@ -249,3 +249,5 @@ print("=== Workflow ===")
 print(f"  LPG Price Change Approval: "
       f"{'OK' if frappe.db.exists('Workflow', 'LPG Price Change Approval') else 'MISSING'}")
 ```
+
+- posa-0049 — LMD till receipts keep the price the customer paid → `03_lmd_paid_price.md`
