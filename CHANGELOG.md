@@ -2,6 +2,17 @@
 
 All notable changes.
 
+Sungas posa-0051 — December 2026
+### 🐞 Bug Fixes
+- after a shift closes the till goes to the POS Awesome page (`/app/pos-awesome`) instead of Home
+- an open till checks every 2 minutes, and whenever its tab is shown again, that its shift is still open (one field of one record, only while the till tab is on screen and online); a shift closed elsewhere (another tab, device or the ERPNext form) clears the till and sends the cashier to the POS Awesome page with "This shift has been closed"
+- the first POS visit after a login also clears the saved POS app files (service-worker caches), which could leave the item panel blank after an update — see `docs/features/04_till_per_user_and_shift_state.md`
+
+Sungas posa-0050 — December 2026
+### 🐞 Bug Fixes
+- the opening screen showed the till of the last user on the same browser: every login gets a new login id; the first POS visit after a login clears that browser's saved tills, open-shift data and customer list (unsent offline sales are kept) and sends the user to Home; saved tills belong to the user who saved them; ERPNext data always refreshes the till list
+- the server refuses to open a shift on a till the user is not assigned to
+
 Sungas posa-0049 — December 2026
 ### ✨ Features
 - LMD till receipts keep the price the customer paid: on `LMD - <plant>` tills a line with LMD Paid Rate keeps it when it was the pricing plant's tier price between quote and payment (from the tier's change history); otherwise today's tier applies. Walk-in tills unchanged — see `docs/features/03_lmd_paid_price.md`

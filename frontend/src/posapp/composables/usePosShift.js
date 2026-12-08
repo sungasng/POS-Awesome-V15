@@ -141,7 +141,7 @@ export function usePosShift(openDialog) {
 					frappe.db.get_value("POS Closing Shift", r.message, "pos_variance_investigation")
 						.then((v) => {
 							const pvi = v?.message?.pos_variance_investigation;
-							if (!pvi) return setTimeout(() => (window.location.href = "/app"), 4000);
+							if (!pvi) return setTimeout(() => (window.location.href = "/app/pos-awesome"), 4000);
 							frappe.msgprint({
 								title: __("Write your statement"),
 								indicator: "orange",
@@ -149,7 +149,7 @@ export function usePosShift(openDialog) {
 								primary_action: { label: __("Write my statement"), action: () => (window.location.href = `/app/pos-variance-investigation/${pvi}`) },
 							});
 						})
-						.catch(() => setTimeout(() => (window.location.href = "/app"), 4000));
+						.catch(() => setTimeout(() => (window.location.href = "/app/pos-awesome"), 4000));
 				}
 			});
 	}
