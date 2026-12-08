@@ -13,6 +13,7 @@ import "../sw-updater.js"; // Initialize service worker auto-updater
 import * as components from "vuetify/components";
 import * as directives from "vuetify/directives";
 import Home from "./Home.vue";
+import { initPromise, clearOpeningStorage, setOpeningDialogStorage, clearCustomerStorage } from "../offline/index.js";
 import { attachProfilerHelpers, initLongTaskObserver, isPerfEnabled } from "./utils/perf.js";
 
 attachProfilerHelpers();
@@ -33,6 +34,24 @@ frappe.PosApp.posapp = class {
 	constructor({ parent }) {
 		this.$parent = $(document);
 		this.page = parent?.page || parent;
+		this.start();
+	}
+	async start() {
+		// First POS visit after a login: drop the previous user's saved tills and send the user to Home.
+		const loginId = (document.cookie.match(/(?:^|; )posa_login_id=([^;]*)/) || [])[1];
+		if (loginId && localStorage.getItem("posa_seen_login_id") !== loginId) {
+			try {
+				await initPromise;
+				clearOpeningStorage();
+				setOpeningDialogStorage(null);
+				await clearCustomerStorage();
+			} catch (e) {
+				console.error("Failed to refresh POS cache after login", e);
+			}
+			localStorage.setItem("posa_seen_login_id", loginId);
+			window.location.replace("/app");
+			return;
+		}
 		this.make_body();
 	}
 	make_body() {

@@ -394,7 +394,10 @@ export function clearOpeningStorage() {
 }
 
 export function getOpeningDialogStorage() {
-	return memory.opening_dialog_storage || null;
+	const c = memory.opening_dialog_storage;
+	// The cache belongs to the user who saved it; never show another user's tills.
+	if (!c || c.cached_for_user !== frappe.session.user) return null;
+	return c;
 }
 
 export function setOpeningDialogStorage(data) {
@@ -406,6 +409,7 @@ export function setOpeningDialogStorage(data) {
 			console.error("Failed to serialize opening dialog", err);
 			clean = {};
 		}
+		if (clean) clean.cached_for_user = frappe.session.user;
 		memory.opening_dialog_storage = clean;
 		persist("opening_dialog_storage", memory.opening_dialog_storage);
 	} catch (e) {

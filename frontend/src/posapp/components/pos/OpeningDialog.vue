@@ -183,17 +183,11 @@ export default {
 
 	watch: {
 		company(val) {
-			this.pos_profiles = [];
-			this.pos_profiles_data.forEach((element) => {
-				if (element.company === val) {
-					this.pos_profiles.push(element.name);
-				}
-				if (this.pos_profiles.length) {
-					this.pos_profile = this.pos_profiles[0];
-				} else {
-					this.pos_profile = "";
-				}
-			});
+			this.set_profiles_for_company(val);
+		},
+		pos_profiles_data() {
+			// Server data replaces the cache even when the company is unchanged.
+			this.set_profiles_for_company(this.company);
 		},
 
 		pos_profile(val) {
@@ -211,6 +205,11 @@ export default {
 	},
 
 	methods: {
+		set_profiles_for_company(val) {
+			this.pos_profiles = this.pos_profiles_data.filter((p) => p.company === val).map((p) => p.name);
+			this.pos_profile = this.pos_profiles.includes(this.pos_profile) ? this.pos_profile : this.pos_profiles[0] || "";
+		},
+
 		close_opening_dialog() {
 			this.eventBus.emit("close_opening_dialog");
 		},
