@@ -107,6 +107,32 @@ def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, m
 
 
 @frappe.whitelist()
+def search_customers(pos_profile, term, limit=20):
+    """Sungas posa-0052: the till's saved list can miss customers created on another till or not yet downloaded."""
+    pos_profile = json.loads(pos_profile) if isinstance(pos_profile, str) else pos_profile
+    term = (term or "").strip()
+    if len(term) < 3:
+        return []
+    filters = {"disabled": 0}
+    customer_groups = get_customer_groups(pos_profile)
+    if customer_groups:
+        filters["customer_group"] = ["in", customer_groups]
+    like = f"%{term}%"
+    or_filters = [["customer_name", "like", like], ["name", "like", like], ["mobile_no", "like", like]]
+    digits = "".join(ch for ch in term if ch.isdigit())
+    if len(digits) >= 4 and digits.startswith("0"):
+        or_filters.append(["mobile_no", "like", f"%234{digits[1:]}%"])
+    return frappe.get_all(
+        "Customer",
+        filters=filters,
+        or_filters=or_filters,
+        fields=["name", "mobile_no", "email_id", "tax_id", "customer_name", "primary_address"],
+        order_by="modified desc",
+        limit_page_length=min(int(limit or 20), 50),
+    )
+
+
+@frappe.whitelist()
 def get_customers_count(pos_profile):
     pos_profile = json.loads(pos_profile)
     filters = {"disabled": 0}

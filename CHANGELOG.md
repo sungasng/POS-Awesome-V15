@@ -2,6 +2,11 @@
 
 All notable changes.
 
+Sungas posa-0052 — December 2026
+### 🐞 Bug Fixes
+- a cashier could not find a customer created earlier: searching by phone with a leading 0 (0907…) did not match numbers saved as 234…; customers created on another till, or not yet downloaded after login (8,500+ customers load in pages), were not found; and a search typed while the list was still downloading waited for the whole download
+- the customer search now matches 0… and 234… phone forms, searches straight away, and, when the till's saved list finds fewer than 20, also asks ERPNext (name, ID or phone; the till's customer groups only) and saves what it finds
+
 Sungas posa-0051 — December 2026
 ### 🐞 Bug Fixes
 - after a shift closes the till goes to the POS Awesome page (`/app/pos-awesome`) instead of Home
