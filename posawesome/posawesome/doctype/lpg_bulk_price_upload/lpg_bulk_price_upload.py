@@ -321,8 +321,8 @@ def _resolve_file_path(file_url: str | None) -> str | None:
 
 
 def _read_thresholds() -> tuple[float, float]:
-    """Return (flag_pct, block_pct) from Sungas Pricing Policy. Defaults
-    mirror the doctype defaults (15% / 30%).
+    """Return (flag_pct, block_pct). flag_pct comes from Sungas Pricing Policy; the
+    block-threshold setting was removed (Sungas 0076), block_pct stays 30 for old callers.
     """
     flag_pct, block_pct = 15.0, 30.0
     try:
@@ -330,10 +330,6 @@ def _read_thresholds() -> tuple[float, float]:
             flag_pct = flt(
                 frappe.db.get_single_value("Sungas Pricing Policy", "bulk_upload_change_flag_pct")
                 or 15.0
-            )
-            block_pct = flt(
-                frappe.db.get_single_value("Sungas Pricing Policy", "bulk_upload_change_block_pct")
-                or 30.0
             )
     except Exception:
         pass
