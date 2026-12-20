@@ -2,6 +2,10 @@
 
 All notable changes.
 
+Sungas posa-0055 — December 2026
+### 🐞 Bug Fixes
+- payment screen: the transfer reference boxes (posa-0054) now sit directly under the payment buttons, next to the transfer amount, instead of at the bottom of the panel below the receipt e-mail
+
 Sungas posa-0054 — December 2026
 ### ✨ Features
 - payment screen: when a transfer payment has an amount, two boxes appear — **Transfer: last 6 digits of Session ID** (digits only, from the customer's transfer receipt) and **Transfer: payer name** (if there is no Session ID). They are saved on the POS Invoice (fields from Sungas 0084) and used by the Sungas bank reconciliation (R3) to match the bank credit. Optional; not shown for cash, card or returns
