@@ -564,6 +564,38 @@
 							data-testid="pos-receipt-email"
 						></v-text-field>
 					</v-col>
+					<!-- Sungas posa-0054: transfer reference for bank reconciliation (R3) -->
+					<v-col cols="12" md="6" v-if="sungasHasTransfer">
+						<v-text-field
+							density="compact"
+							variant="outlined"
+							v-model="invoice_doc.sungas_transfer_ref"
+							:label="frappe._('Transfer: last 6 digits of Session ID')"
+							:hint="frappe._('From the customer\'s transfer receipt')"
+							persistent-hint
+							inputmode="numeric"
+							maxlength="6"
+							:rules="[(v) => !v || /^\d{6}$/.test(v) || frappe._('6 digits')]"
+							@update:model-value="(v) => (invoice_doc.sungas_transfer_ref = (v || '').replace(/\D/g, '').slice(0, 6))"
+							prepend-inner-icon="mdi-bank-transfer-in"
+							clearable
+							data-testid="pos-transfer-ref"
+						></v-text-field>
+					</v-col>
+					<v-col cols="12" md="6" v-if="sungasHasTransfer">
+						<v-text-field
+							density="compact"
+							variant="outlined"
+							v-model="invoice_doc.sungas_payer_name"
+							:label="frappe._('Transfer: payer name')"
+							:hint="frappe._('If there is no Session ID')"
+							persistent-hint
+							maxlength="140"
+							prepend-inner-icon="mdi-account-outline"
+							clearable
+							data-testid="pos-transfer-payer"
+						></v-text-field>
+					</v-col>
 					<v-col
 						cols="6"
 						v-if="invoice_doc && pos_profile.posa_allow_credit_sale && !invoice_doc.is_return"
@@ -920,6 +952,21 @@ export default {
 		};
 	},
 	computed: {
+		// Sungas posa-0054: show the transfer reference boxes while a transfer payment has an amount
+		sungasHasTransfer() {
+			const rows = (this.invoice_doc && this.invoice_doc.payments) || [];
+			return (
+				!!this.invoice_doc &&
+				!this.invoice_doc.is_return &&
+				rows.some(
+					(p) =>
+						Number(p.amount) > 0 &&
+						p.type !== "Cash" &&
+						/transfer|bank|virtual|ussd/i.test(p.mode_of_payment || "") &&
+						!/card|pos|terminal/i.test(p.mode_of_payment || ""),
+				)
+			);
+		},
 		invoice_doc: {
 			get() {
 				return this.invoiceStore.invoiceDoc;
