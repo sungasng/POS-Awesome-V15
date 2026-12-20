@@ -2,6 +2,10 @@
 
 All notable changes.
 
+Sungas posa-0056 — December 2026
+### ✨ Features
+- payment screen: the transfer reference now opens as a **pop-up** the first time a transfer amount is entered (last 6 digits of Session ID, or payer name; Skip or Save). A button under the payments, **Add transfer reference** / **Transfer ref: …**, reopens it. A transfer is recognised by the Mode of Payment name (transfer, bank, virtual, USSD; not card or POS), whatever its type
+
 Sungas posa-0055 — December 2026
 ### 🐞 Bug Fixes
 - payment screen: the transfer reference boxes (posa-0054) now sit directly under the payment buttons, next to the transfer amount, instead of at the bottom of the panel below the receipt e-mail

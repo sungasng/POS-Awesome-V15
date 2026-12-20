@@ -174,39 +174,24 @@
 						</v-col>
 					</v-row>
 				</div>
-				<v-row class="pa-1" align="start" v-if="sungasHasTransfer" data-testid="pos-transfer-ref-row">
-						<!-- Sungas posa-0054/0055: transfer reference for bank reconciliation (R3), right under the payments -->
-						<v-col cols="12" md="6" v-if="sungasHasTransfer">
-							<v-text-field
-								density="compact"
-								variant="outlined"
-								v-model="invoice_doc.sungas_transfer_ref"
-								:label="frappe._('Transfer: last 6 digits of Session ID')"
-								:hint="frappe._('From the customer\'s transfer receipt')"
-								persistent-hint
-								inputmode="numeric"
-								maxlength="6"
-								:rules="[(v) => !v || /^\d{6}$/.test(v) || frappe._('6 digits')]"
-								@update:model-value="(v) => (invoice_doc.sungas_transfer_ref = (v || '').replace(/\D/g, '').slice(0, 6))"
-								prepend-inner-icon="mdi-bank-transfer-in"
-								clearable
-								data-testid="pos-transfer-ref"
-							></v-text-field>
-						</v-col>
-						<v-col cols="12" md="6" v-if="sungasHasTransfer">
-							<v-text-field
-								density="compact"
-								variant="outlined"
-								v-model="invoice_doc.sungas_payer_name"
-								:label="frappe._('Transfer: payer name')"
-								:hint="frappe._('If there is no Session ID')"
-								persistent-hint
-								maxlength="140"
-								prepend-inner-icon="mdi-account-outline"
-								clearable
-								data-testid="pos-transfer-payer"
-							></v-text-field>
-						</v-col>
+				<!-- Sungas posa-0056: transfer reference -- pop-up when a transfer amount is entered; chip to reopen -->
+				<v-row class="pa-1" align="center" v-if="sungasHasTransfer" data-testid="pos-transfer-ref-row">
+					<v-col cols="12">
+						<v-btn
+							variant="tonal"
+							color="primary"
+							prepend-icon="mdi-bank-transfer-in"
+							block
+							@click="sungas_transfer_dialog = true"
+							data-testid="pos-transfer-ref-open"
+						>
+							{{
+								invoice_doc.sungas_transfer_ref || invoice_doc.sungas_payer_name
+									? __("Transfer ref: {0}", [invoice_doc.sungas_transfer_ref || invoice_doc.sungas_payer_name])
+									: __("Add transfer reference")
+							}}
+						</v-btn>
+					</v-col>
 				</v-row>
 
 				<!-- Loyalty Points Redemption -->
@@ -839,6 +824,60 @@
 		</v-dialog>
 
 		<!-- Phone Payment Dialog -->
+		<v-dialog v-model="sungas_transfer_dialog" max-width="460px" data-testid="pos-transfer-ref-dialog">
+			<v-card>
+				<v-card-title>
+					<span class="text-h6 text-primary">{{ __("Transfer reference") }}</span>
+				</v-card-title>
+				<v-card-text class="pt-2">
+					<p class="text-body-2 mb-3">
+						{{ __("From the customer's transfer receipt: the last 6 digits of the Session ID, or the payer's name if there is no Session ID.") }}
+					</p>
+					<v-row>
+						<v-col cols="12">
+							<v-text-field
+								density="compact"
+								variant="outlined"
+								v-model="invoice_doc.sungas_transfer_ref"
+								:label="frappe._('Transfer: last 6 digits of Session ID')"
+								:hint="frappe._('From the customer\'s transfer receipt')"
+								persistent-hint
+								inputmode="numeric"
+								maxlength="6"
+								:rules="[(v) => !v || /^\d{6}$/.test(v) || frappe._('6 digits')]"
+								@update:model-value="(v) => (invoice_doc.sungas_transfer_ref = (v || '').replace(/\D/g, '').slice(0, 6))"
+								prepend-inner-icon="mdi-bank-transfer-in"
+								clearable
+								data-testid="pos-transfer-ref"
+							></v-text-field>
+						</v-col>
+						<v-col cols="12">
+							<v-text-field
+								density="compact"
+								variant="outlined"
+								v-model="invoice_doc.sungas_payer_name"
+								:label="frappe._('Transfer: payer name')"
+								:hint="frappe._('If there is no Session ID')"
+								persistent-hint
+								maxlength="140"
+								prepend-inner-icon="mdi-account-outline"
+								clearable
+								data-testid="pos-transfer-payer"
+							></v-text-field>
+						</v-col>
+					</v-row>
+				</v-card-text>
+				<v-card-actions>
+					<v-spacer></v-spacer>
+					<v-btn variant="text" @click="sungas_transfer_dialog = false" data-testid="pos-transfer-ref-skip">
+						{{ __("Skip") }}
+					</v-btn>
+					<v-btn color="primary" theme="dark" @click="sungas_transfer_dialog = false" data-testid="pos-transfer-ref-save">
+						{{ __("Save") }}
+					</v-btn>
+				</v-card-actions>
+			</v-card>
+		</v-dialog>
 		<v-dialog v-model="phone_dialog" max-width="400px">
 			<v-card>
 				<v-card-title>
@@ -939,6 +978,8 @@ export default {
 			return_valid_upto_date: null, // Return valid until display date
 			customer_info: "", // Customer info
 			sungas_receipt_email: "",
+			sungas_transfer_dialog: false,
+			sungas_transfer_asked: false,
 			mpesa_modes: [], // List of available M-Pesa modes
 			sales_persons: [], // List of sales persons
 			sales_person: "", // Selected sales person
@@ -963,7 +1004,6 @@ export default {
 				rows.some(
 					(p) =>
 						Number(p.amount) > 0 &&
-						p.type !== "Cash" &&
 						/transfer|bank|virtual|ussd/i.test(p.mode_of_payment || "") &&
 						!/card|pos|terminal/i.test(p.mode_of_payment || ""),
 				)
@@ -1216,6 +1256,18 @@ export default {
 		},
 	},
 	watch: {
+		// Sungas posa-0056: ask once for the transfer reference when a transfer amount is entered
+		sungasHasTransfer(v) {
+			if (!v) {
+				this.sungas_transfer_asked = false;
+				return;
+			}
+			const d = this.invoice_doc || {};
+			if (!this.sungas_transfer_asked && !d.sungas_transfer_ref && !d.sungas_payer_name) {
+				this.sungas_transfer_asked = true;
+				this.sungas_transfer_dialog = true;
+			}
+		},
 		// Sungas Phase-5: bulletproof watcher that re-applies LPG cash overage
 		// whenever invoice_doc.payments mutates. This catches all async resets
 		// (e.g. reload_invoice -> load_invoice -> get_payments) that would
