@@ -270,55 +270,48 @@ def create_customer(
         allowed = _till_territories(pos_profile.get("name"))
         if allowed and territory not in allowed:
             territory = allowed[0]
-        # Same name is fine at another plant; mobile + territory is checked by Sungas.
-        is_exist = frappe.db.exists("Customer", {"customer_name": customer_name, "territory": territory})
-        if pos_profile.get("posa_allow_duplicate_customer_names") or not is_exist:
-            customer = frappe.get_doc(
-                {
-                    "doctype": "Customer",
-                    "customer_name": customer_name,
-                    "posa_referral_company": company,
-                    "tax_id": tax_id,
-                    "mobile_no": mobile_no,
-                    "email_id": email_id,
-                    "posa_referral_code": referral_code,
-                    "posa_birthday": formatted_birthday,
-                    "customer_type": customer_type,
-                    "gender": gender,
-                }
-            )
-            if customer_group:
-                customer.customer_group = customer_group
-            else:
-                customer.customer_group = "All Customer Groups"
-            if territory:
-                customer.territory = territory
-            else:
-                customer.territory = "All Territories"
-
-            customer.save()
-
-            if address_line1 or city:
-                args = {
-                    "name": f"{customer.customer_name} - Shipping",
-                    "doctype": "Customer",
-                    "customer": customer.name,
-                    "address_line1": address_line1 or "",
-                    "address_line2": "",
-                    "city": city or "",
-                    "state": "",
-                    "pincode": "",
-                    "country": country or "",
-                }
-                make_address(json.dumps(args))
-
-            return customer
+        # Names may repeat, even at the same plant; Sungas (patch 0062) refuses a mobile number
+        # or email that already belongs to another customer, and says who it belongs to.
+        customer = frappe.get_doc(
+            {
+                "doctype": "Customer",
+                "customer_name": customer_name,
+                "posa_referral_company": company,
+                "tax_id": tax_id,
+                "mobile_no": mobile_no,
+                "email_id": email_id,
+                "posa_referral_code": referral_code,
+                "posa_birthday": formatted_birthday,
+                "customer_type": customer_type,
+                "gender": gender,
+            }
+        )
+        if customer_group:
+            customer.customer_group = customer_group
         else:
-            frappe.throw(
-                _("A customer named {0} already exists at {1}. Search for her in the customer box instead.").format(
-                    customer_name, territory
-                )
-            )
+            customer.customer_group = "All Customer Groups"
+        if territory:
+            customer.territory = territory
+        else:
+            customer.territory = "All Territories"
+
+        customer.save()
+
+        if address_line1 or city:
+            args = {
+                "name": f"{customer.customer_name} - Shipping",
+                "doctype": "Customer",
+                "customer": customer.name,
+                "address_line1": address_line1 or "",
+                "address_line2": "",
+                "city": city or "",
+                "state": "",
+                "pincode": "",
+                "country": country or "",
+            }
+            make_address(json.dumps(args))
+
+        return customer
 
     elif method == "update":
         customer_doc = frappe.get_doc("Customer", customer_id)
