@@ -341,6 +341,7 @@ import CancelSaleDialog from "./CancelSaleDialog.vue";
 import InvoiceSummary from "./InvoiceSummary.vue";
 import ItemsTable from "./ItemsTable.vue";
 import invoiceItemMethods from "./invoiceItemMethods";
+import { isSimpleTill } from "../../composables/sungasTill.js";
 import invoiceComputed from "./invoiceComputed";
 import invoiceWatchers from "./invoiceWatchers";
 import offerMethods from "./invoiceOfferMethods";
@@ -518,7 +519,7 @@ export default {
 			this.available_columns = [
 				{ title: __("Name"), align: "start", sortable: true, key: "item_name", required: true },
 				{ title: __("QTY"), key: "qty", align: "center", required: true },
-				{ title: __("UOM"), key: "uom", align: "center", required: false },
+				{ title: __("UOM"), key: "uom", align: "center", required: true }, // Sungas posa-0029: cylinder size always visible
 				{
 					title: __("Price List Rate"),
 					key: "price_list_rate",
@@ -534,6 +535,10 @@ export default {
 				{ title: __("Actions"), key: "actions", align: "center", required: true, sortable: false },
 			];
 
+			// Sungas posa-0047: cashiers see only Item, Qty, Size, Rate, Amount and the line actions.
+			if (isSimpleTill()) {
+				this.selected_columns = this.available_columns.filter((c) => c.required).map((c) => c.key);
+			}
 			// Initialize selected columns if empty
 			if (!this.selected_columns || this.selected_columns.length === 0) {
 				// By default, select all required columns and those enabled in POS profile
@@ -1571,6 +1576,13 @@ export default {
 	},
 
 	mounted() {
+		// Sungas posa-0018: live price updates from approved price changes.
+		this._sungasPriceTimer = null;
+		this._sungasOnPrices = () => {
+			clearTimeout(this._sungasPriceTimer);
+			this._sungasPriceTimer = setTimeout(() => this.sungas_reprice_open_cart(), 1500);
+		};
+		frappe.realtime?.on("sungas_prices_changed", this._sungasOnPrices);
 		// Load saved column preferences
 		this.loadColumnPreferences();
 		// Restore saved invoice height
@@ -1614,6 +1626,8 @@ export default {
 	},
 	// Cleanup event listeners before component is destroyed
 	beforeUnmount() {
+		frappe.realtime?.off("sungas_prices_changed", this._sungasOnPrices);
+		clearTimeout(this._sungasPriceTimer);
 		if (typeof this.stockUnsubscribe === "function") {
 			this.stockUnsubscribe();
 			this.stockUnsubscribe = null;

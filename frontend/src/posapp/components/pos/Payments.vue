@@ -14,6 +14,17 @@
 			></v-progress-linear>
 			<div ref="paymentContainer" class="overflow-y-auto pa-2" style="max-height: 67vh">
 				<!-- Payment Summary (Paid, To Be Paid, Change) -->
+				<!-- Sungas posa-0045: cash rounding is part of the payment terms. -->
+				<v-alert
+					v-if="invoice_doc"
+					type="info"
+					variant="tonal"
+					density="compact"
+					class="mx-1 mb-1 text-body-2"
+					data-testid="cash-rounding-notice"
+				>
+					{{ __("Cash is rounded up to the nearest ₦100; no change is given and the rounded amount cannot be claimed. Ask the customer to pay by transfer or card to pay the exact amount.") }}
+				</v-alert>
 				<v-row v-if="invoice_doc" class="pa-1" dense>
 					<v-col cols="7">
 						<v-text-field
@@ -163,6 +174,25 @@
 						</v-col>
 					</v-row>
 				</div>
+				<!-- Sungas posa-0056: transfer reference -- pop-up when a transfer amount is entered; chip to reopen -->
+				<v-row class="pa-1" align="center" v-if="sungasHasTransfer" data-testid="pos-transfer-ref-row">
+					<v-col cols="12">
+						<v-btn
+							variant="tonal"
+							color="primary"
+							prepend-icon="mdi-bank-transfer-in"
+							block
+							@click="sungas_transfer_dialog = true"
+							data-testid="pos-transfer-ref-open"
+						>
+							{{
+								invoice_doc.sungas_transfer_ref || invoice_doc.sungas_payer_name
+									? __("Transfer ref: {0}", [invoice_doc.sungas_transfer_ref || invoice_doc.sungas_payer_name])
+									: __("Add transfer reference")
+							}}
+						</v-btn>
+					</v-col>
+				</v-row>
 
 				<!-- Loyalty Points Redemption -->
 				<v-row
@@ -541,6 +571,18 @@
 							class="my-0 pa-1"
 						></v-switch>
 					</v-col>
+					<v-col cols="12" v-if="invoice_doc && !invoice_doc.is_return">
+						<v-text-field
+							density="compact"
+							variant="outlined"
+							v-model="sungas_receipt_email"
+							:label="frappe._('Email receipt to (optional)')"
+							prepend-inner-icon="mdi-email-outline"
+							hide-details
+							clearable
+							data-testid="pos-receipt-email"
+						></v-text-field>
+					</v-col>
 					<v-col
 						cols="6"
 						v-if="invoice_doc && pos_profile.posa_allow_credit_sale && !invoice_doc.is_return"
@@ -782,6 +824,60 @@
 		</v-dialog>
 
 		<!-- Phone Payment Dialog -->
+		<v-dialog v-model="sungas_transfer_dialog" max-width="460px" data-testid="pos-transfer-ref-dialog">
+			<v-card>
+				<v-card-title>
+					<span class="text-h6 text-primary">{{ __("Transfer reference") }}</span>
+				</v-card-title>
+				<v-card-text class="pt-2">
+					<p class="text-body-2 mb-3">
+						{{ __("From the customer's transfer receipt: the last 6 digits of the Session ID, or the payer's name if there is no Session ID.") }}
+					</p>
+					<v-row>
+						<v-col cols="12">
+							<v-text-field
+								density="compact"
+								variant="outlined"
+								v-model="invoice_doc.sungas_transfer_ref"
+								:label="frappe._('Transfer: last 6 digits of Session ID')"
+								:hint="frappe._('From the customer\'s transfer receipt')"
+								persistent-hint
+								inputmode="numeric"
+								maxlength="6"
+								:rules="[(v) => !v || /^\d{6}$/.test(v) || frappe._('6 digits')]"
+								@update:model-value="(v) => (invoice_doc.sungas_transfer_ref = (v || '').replace(/\D/g, '').slice(0, 6))"
+								prepend-inner-icon="mdi-bank-transfer-in"
+								clearable
+								data-testid="pos-transfer-ref"
+							></v-text-field>
+						</v-col>
+						<v-col cols="12">
+							<v-text-field
+								density="compact"
+								variant="outlined"
+								v-model="invoice_doc.sungas_payer_name"
+								:label="frappe._('Transfer: payer name')"
+								:hint="frappe._('If there is no Session ID')"
+								persistent-hint
+								maxlength="140"
+								prepend-inner-icon="mdi-account-outline"
+								clearable
+								data-testid="pos-transfer-payer"
+							></v-text-field>
+						</v-col>
+					</v-row>
+				</v-card-text>
+				<v-card-actions>
+					<v-spacer></v-spacer>
+					<v-btn variant="text" @click="sungas_transfer_dialog = false" data-testid="pos-transfer-ref-skip">
+						{{ __("Skip") }}
+					</v-btn>
+					<v-btn color="primary" theme="dark" @click="sungas_transfer_dialog = false" data-testid="pos-transfer-ref-save">
+						{{ __("Save") }}
+					</v-btn>
+				</v-card-actions>
+			</v-card>
+		</v-dialog>
 		<v-dialog v-model="phone_dialog" max-width="400px">
 			<v-card>
 				<v-card-title>
@@ -881,6 +977,9 @@ export default {
 			credit_due_presets: [7, 14, 30], // Preset options for due days
 			return_valid_upto_date: null, // Return valid until display date
 			customer_info: "", // Customer info
+			sungas_receipt_email: "",
+			sungas_transfer_dialog: false,
+			sungas_transfer_asked: false,
 			mpesa_modes: [], // List of available M-Pesa modes
 			sales_persons: [], // List of sales persons
 			sales_person: "", // Selected sales person
@@ -896,6 +995,20 @@ export default {
 		};
 	},
 	computed: {
+		// Sungas posa-0054: show the transfer reference boxes while a transfer payment has an amount
+		sungasHasTransfer() {
+			const rows = (this.invoice_doc && this.invoice_doc.payments) || [];
+			return (
+				!!this.invoice_doc &&
+				!this.invoice_doc.is_return &&
+				rows.some(
+					(p) =>
+						Number(p.amount) > 0 &&
+						/transfer|bank|virtual|ussd/i.test(p.mode_of_payment || "") &&
+						!/card|pos|terminal/i.test(p.mode_of_payment || ""),
+				)
+			);
+		},
 		invoice_doc: {
 			get() {
 				return this.invoiceStore.invoiceDoc;
@@ -1143,6 +1256,18 @@ export default {
 		},
 	},
 	watch: {
+		// Sungas posa-0056: ask once for the transfer reference when a transfer amount is entered
+		sungasHasTransfer(v) {
+			if (!v) {
+				this.sungas_transfer_asked = false;
+				return;
+			}
+			const d = this.invoice_doc || {};
+			if (!this.sungas_transfer_asked && !d.sungas_transfer_ref && !d.sungas_payer_name) {
+				this.sungas_transfer_asked = true;
+				this.sungas_transfer_dialog = true;
+			}
+		},
 		// Sungas Phase-5: bulletproof watcher that re-applies LPG cash overage
 		// whenever invoice_doc.payments mutates. This catches all async resets
 		// (e.g. reload_invoice -> load_invoice -> get_payments) that would
@@ -1403,6 +1528,7 @@ export default {
 		},
 		customerInfoFromStore(newInfo) {
 			this.customer_info = newInfo || "";
+			this.sungas_receipt_email = (newInfo && newInfo.email_id) || "";
 		},
 		selectedCustomer(newCustomer, oldCustomer) {
 			if (newCustomer === oldCustomer) {
@@ -1676,30 +1802,10 @@ export default {
 					frappe.utils.play_sound("error");
 					return;
 				}
-				// Validate cash payments when credit sale is off
-				if (!this.is_credit_sale && !this.invoice_doc.is_return) {
-					let has_cash_payment = false;
-					let cash_amount = 0;
-					this.invoice_doc.payments.forEach((payment) => {
-						if (payment.mode_of_payment.toLowerCase().includes("cash")) {
-							has_cash_payment = true;
-							cash_amount = this.flt(payment.amount);
-						}
-					});
-					if (has_cash_payment && cash_amount > 0) {
-						if (
-							!this.pos_profile.posa_allow_partial_payment &&
-							cash_amount < (this.invoice_doc.rounded_total || this.invoice_doc.grand_total) &&
-							(this.invoice_doc.rounded_total || this.invoice_doc.grand_total) > 0
-						) {
-							this.eventBus.emit("show_message", {
-								title: `Cash payment cannot be less than invoice total when partial payment is not allowed`,
-								color: "error",
-							});
-							frappe.utils.play_sound("error");
-							return;
-						}
-					}
+				// Sungas posa-0034: split payments are fine -- the old "cash alone must cover the total" check
+				// blocked cash + POS + transfer. Cash part is rounded UP to the next N100 (no coins change).
+				if (!this.invoice_doc.is_return) {
+					this.sungasRoundCashPart();
 				}
 				// Validate partial payments only if not credit sale and invoice total is not zero
 				if (
@@ -1931,6 +2037,14 @@ export default {
 				if (print) {
 					this.load_print_page();
 				}
+				// Sungas posa-0032: optional email copy (saved on the customer when they had none).
+				if (this.sungas_receipt_email && !this.invoice_doc.is_return) {
+					const inv = this.invoice_doc.name;
+					const email = this.sungas_receipt_email;
+					frappe.call({ method: "sungas.pos_sale_rules.email_receipt", args: { invoice: inv, email } })
+						.then(() => this.eventBus.emit("show_message", { title: __("Receipt emailed to {0}", [email]), color: "success" }))
+						.catch(() => this.eventBus.emit("show_message", { title: __("Receipt could not be emailed to {0}", [email]), color: "warning" }));
+				}
 				this.customer_credit_dict = [];
 				this.redeem_customer_credit = false;
 				this.is_cashback = true;
@@ -2060,15 +2174,15 @@ export default {
     	console.log("Clicked button text:", clickedButton);
     
     	// Determine total amount based on payment type
-    	// Only round UP to nearest 50 for Cash payments
+    	// Sungas posa-0031: Cash rounds UP to the next N100
     	let totalAmount;
-    	const isCashPayment = clickedButton && clickedButton.toLowerCase().includes('cash');
-    	
-    	if (isCashPayment) {
-        	// Round UP to nearest 50 for Cash
-        	const grandTotal = this.invoice_doc.grand_total || 0;
-        	const remainder = grandTotal % 50;
-        	totalAmount = remainder === 0 ? grandTotal : grandTotal + (50 - remainder);
+		const clickedMode = this.invoice_doc.payments.find((p) => p.mode_of_payment === clickedButton);
+		// Sungas posa-0035: by name -- every row arrives typed "Cash" (POS / Transfer too).
+		const isCashPayment = this.isCashLikePayment(clickedMode || { mode_of_payment: clickedButton });
+		if (isCashPayment && !isReturn) {
+			// Sungas posa-0031: no change for cash -> round UP to the next N100 (kept as rounding income).
+			const grandTotal = this.invoice_doc.grand_total || 0;
+			totalAmount = this.sungasRoundCash(grandTotal);
        		 // Update rounded_total for display
         	this.invoice_doc.rounded_total = totalAmount;
         	this.invoice_doc.rounding_adjustment = totalAmount - grandTotal;
@@ -2118,6 +2232,15 @@ export default {
 			this.invoice_doc.payments.forEach((payment) => {
 				if (payment.idx === idx && payment.amount === 0 && this.diff_payment > 0) {
 					let amount = this.diff_payment;
+					// Sungas posa-0031: only the cash part rounds UP to the next N100.
+					if (this.isCashLikePayment(payment) && !isReturn) {
+						amount = this.sungasRoundCash(amount);
+						const extra = Math.round((amount - this.diff_payment) * 100) / 100;
+						if (extra > 0) {
+							this.invoice_doc.rounding_adjustment = Math.round(((this.invoice_doc.rounding_adjustment || 0) + extra) * 100) / 100;
+							this.invoice_doc.rounded_total = Math.round(((this.invoice_doc.rounded_total || this.invoice_doc.grand_total) + extra) * 100) / 100;
+						}
+					}
 					if (isReturn) {
 						amount = -Math.abs(amount);
 					}
@@ -2127,6 +2250,42 @@ export default {
 					}
 				}
 			});
+		},
+		sungasRoundCashPart() {
+			const pays = this.invoice_doc.payments || [];
+			const cash = pays.filter((p) => this.isCashLikePayment(p) && this.flt(p.amount) > 0);
+			if (!cash.length && this.flt(this.invoice_doc.rounding_adjustment) >= 1) {
+				// no cash any more -> drop the cash rounding (bank / card are exact)
+				const g = this.flt(this.invoice_doc.grand_total);
+				this.invoice_doc.rounded_total = Math.round(g);
+				this.invoice_doc.rounding_adjustment = Math.round((Math.round(g) - g) * 100) / 100;
+			}
+			if (cash.length !== 1) return;
+			const nonCash = pays.filter((p) => !cash.includes(p)).reduce((t, p) => t + this.flt(p.amount), 0);
+			const grand = this.flt(this.invoice_doc.grand_total);
+			const needed = Math.round(Math.max(0, grand - nonCash) * 100) / 100;
+			if (needed <= 0) return;
+			const required = this.sungasRoundCash(needed);
+			const p = cash[0];
+			if (this.flt(p.amount) < required && this.flt(p.amount) > needed - 100) {
+				p.amount = required;
+				if (p.base_amount !== undefined) {
+					p.base_amount = this.flt(required * (this.invoice_doc.conversion_rate || 1), this.currency_precision);
+				}
+				this.eventBus.emit("show_message", {
+					title: __("Cash rounded up to {0} (next N100, no change)", [this.formatCurrency(required)]),
+					color: "info",
+				});
+			}
+			if (this.flt(p.amount) >= required) {
+				const adj = Math.round((required - needed) * 100) / 100;
+				this.invoice_doc.rounding_adjustment = adj;
+				this.invoice_doc.rounded_total = Math.round((grand + adj) * 100) / 100;
+			}
+		},
+		sungasRoundCash(value) {
+			const v = Math.round(Number(value || 0) * 100) / 100;
+			return v <= 0 ? v : Math.ceil(v / 100) * 100;
 		},
 		// Clear all payment amounts
 		clear_all_amounts() {
@@ -2789,6 +2948,9 @@ export default {
 			});
 		},
 		autoBalancePayments(excludePayment) {
+			// Sungas posa-0036: show the cash rounding on screen as soon as amounts change.
+			const isRet = this.invoice_doc.is_return || this.invoiceType === "Return";
+			if (!isRet) this.sungasRoundCashPart();
 			// Auto-subtract from other payments if we have an excess
 			const invoice_total = this.invoice_doc.rounded_total || this.invoice_doc.grand_total;
 
@@ -2800,8 +2962,11 @@ export default {
 			if (excess > 0) {
 				// Find other payments with amount > 0 to reduce
 				// We filter out the current payment being edited to avoid circular issues
+				// Sungas posa-0036: never change POS / Transfer amounts (they must match the terminal / bank);
+				// extra cash is change. Only cash rows are reduced, and only when a non-cash amount was edited.
 				const otherPayments = this.invoice_doc.payments.filter(
-					(p) => p !== excludePayment && this.flt(p.amount) > 0,
+					(p) => p !== excludePayment && this.flt(p.amount) > 0 &&
+						(isRet || (this.isCashLikePayment(p) && !this.isCashLikePayment(excludePayment))),
 				);
 
 				// Sort by amount descending to reduce larger chunks first
@@ -2827,6 +2992,7 @@ export default {
 
 					remaining_excess = this.flt(remaining_excess - reduction, this.currency_precision);
 				}
+				if (!isRet) this.sungasRoundCashPart();
 			}
 		},
 		getVisibleDenominations(payment) {
@@ -2848,6 +3014,12 @@ export default {
 
 			if (amount_to_pay <= 0) return [];
 
+			// Sungas posa-0034: cash suggestions start at the next N100 (cash part never needs coins).
+			if (this.isCashLikePayment(payment) && !this.invoice_doc.is_return) {
+				const req = this.sungasRoundCash(amount_to_pay - (this.flt(this.invoice_doc.rounding_adjustment) || 0));
+				const more = getSmartTenderSuggestions(req, currency).filter((x) => x > req && x % 100 === 0);
+				return [req, ...new Set(more)];
+			}
 			return getSmartTenderSuggestions(amount_to_pay, currency);
 		},
 		isCashLikePayment(payment) {
@@ -2856,18 +3028,16 @@ export default {
 			}
 
 			const configuredCashMOP = String(this.pos_profile?.posa_cash_mode_of_payment || "").toLowerCase();
-
-			const type = String(payment.type || "").toLowerCase();
-			if (type === "cash") {
-				return true;
-			}
-
 			const mode = String(payment.mode_of_payment || "").toLowerCase();
 			if (configuredCashMOP && mode === configuredCashMOP) {
 				return true;
 			}
-
-			return mode.includes("cash");
+			// Sungas posa-0035: the till marks every payment row type "Cash" (POS / Transfer too), so the
+			// name decides; type only when there is no name.
+			if (mode) {
+				return mode.includes("cash");
+			}
+			return String(payment.type || "").toLowerCase() === "cash";
 		},
 		updateCreditChange(rawValue) {
 			const changeLimit = Math.max(-this.diff_payment, 0);

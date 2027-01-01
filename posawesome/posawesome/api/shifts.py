@@ -60,6 +60,11 @@ def get_opening_dialog_data():
 def create_opening_voucher(pos_profile, company, balance_details):
     balance_details = json.loads(balance_details)
 
+    if frappe.session.user != "Administrator" and not frappe.db.exists(
+        "POS Profile User", {"parent": pos_profile, "user": frappe.session.user}
+    ):
+        frappe.throw(_("You are not assigned to the till {0}. Ask your Plant Manager or IT to add you.").format(pos_profile))
+
     new_pos_opening = frappe.get_doc(
         {
             "doctype": "POS Opening Shift",

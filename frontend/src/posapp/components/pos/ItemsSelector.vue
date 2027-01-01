@@ -48,6 +48,7 @@
 			<!-- Add dynamic-padding wrapper like Invoice component -->
 			<div class="dynamic-padding">
 				<div class="sticky-header">
+					<LpgQuickSell @pick="quickLpg" />
 					<v-row class="items">
 						<v-col class="pb-0">
 							<v-text-field
@@ -108,7 +109,7 @@
 								@focus="clearQty"
 							></v-text-field>
 						</v-col>
-						<v-col cols="2" class="pb-0" v-if="pos_profile.posa_new_line">
+						<v-col cols="2" class="pb-0" v-if="pos_profile.posa_new_line && !simpleTill">
 							<v-checkbox
 								v-model="new_line"
 								color="accent"
@@ -118,7 +119,7 @@
 								hide-details
 							></v-checkbox>
 						</v-col>
-						<v-col cols="12" class="dynamic-margin-xs">
+						<v-col cols="12" class="dynamic-margin-xs" v-if="!simpleTill">
 							<div class="settings-container">
 								<v-btn
 									density="compact"
@@ -535,7 +536,7 @@
 				</v-row>
 			</div>
 		</v-card>
-		<v-card class="cards mb-0 mt-3 dynamic-padding resizable" style="resize: vertical; overflow: auto">
+		<v-card v-if="!simpleTill" class="cards mb-0 mt-3 dynamic-padding resizable" style="resize: vertical; overflow: auto">
 			<v-row no-gutters align="center" justify="center" class="dynamic-spacing-sm">
 				<v-col cols="12" class="mb-2">
 					<v-select
@@ -615,6 +616,7 @@
 import format from "../../format";
 import _ from "lodash";
 import CameraScanner from "./CameraScanner.vue";
+import LpgQuickSell from "./LpgQuickSell.vue";
 import { ensurePosProfile } from "../../../utils/pos_profile.js";
 import "vue-virtual-scroller/dist/vue-virtual-scroller.css";
 import { RecycleScroller } from "vue-virtual-scroller";
@@ -689,6 +691,7 @@ export default {
 	},
 	components: {
 		CameraScanner,
+		LpgQuickSell,
 		Skeleton,
 		RecycleScroller,
 	},
@@ -837,7 +840,7 @@ export default {
 						}
 					} else {
 						// Only refresh prices for visible items when smart reload is enabled
-						this.$nextTick(() => this.refreshPricesForVisibleItems());
+						this.$nextTick(() => this.refreshPricesForVisibleItems({ forceRefresh: true }));
 					}
 				} else {
 					// Fall back to full reload
@@ -859,7 +862,7 @@ export default {
 			// When the customer changes, avoid reloading all items.
 			// Simply refresh prices for visible items only
 			if (this.itemsLoaded && this.displayedItems && this.displayedItems.length > 0) {
-				this.$nextTick(() => this.refreshPricesForVisibleItems());
+				this.$nextTick(() => this.refreshPricesForVisibleItems({ forceRefresh: true }));
 			} else {
 				if (this.pos_profile && (!this.pos_profile.posa_local_storage || !this.storageAvailable)) {
 					this.get_items(true);
@@ -951,6 +954,14 @@ export default {
 			// Update item details if items changed
 			if (!this.usesLimitSearch && new_value.length !== old_value.length) {
 				this.update_items_details(new_value);
+			}
+			// Sungas posa-0029: the list is filtered in place from items loaded for an earlier customer
+			// (e.g. walk-in Retail 1,700); re-price whatever is now on screen for the selected customer.
+			const codes = (new_value || []).map((it) => it.item_code).join("|");
+			if (this.customer && codes && codes !== this._sungasVisibleCodes) {
+				this._sungasVisibleCodes = codes;
+				clearTimeout(this._sungasVisibleTimer);
+				this._sungasVisibleTimer = setTimeout(() => this.refreshPricesForVisibleItems({ forceRefresh: true }), 350);
 			}
 			this.$nextTick(() => {
 				this.checkItemContainerOverflow();
@@ -1415,7 +1426,7 @@ export default {
 
 			const key = [
 				this.pos_profile.name,
-				this.active_price_list,
+				this.sungas_details_cache_key,
 				items.map((i) => i.item_code).join(","),
 			].join(":");
 
@@ -1501,11 +1512,13 @@ export default {
 				this.itemDetailsRequestCache.result = null;
 			}
 		},
-		async refreshPricesForVisibleItems() {
+		async refreshPricesForVisibleItems(options = {}) {
 			const vm = this;
 			if (!vm.displayedItems || vm.displayedItems.length === 0) return;
 
+			// Sungas posa-0025: never drop a customer-change refresh; run it again once the current one ends.
 			if (vm.refreshInFlight) {
+				vm._sungasRefreshAgain = vm._sungasRefreshAgain || options;
 				return;
 			}
 
@@ -1515,8 +1528,9 @@ export default {
 				const itemCodes = vm.displayedItems.map((it) => it.item_code);
 				const cacheResult = await getCachedItemDetails(
 					vm.pos_profile.name,
-					vm.active_price_list,
+					vm.sungas_details_cache_key,
 					itemCodes,
+					options.forceRefresh ? 0 : undefined,
 				);
 				const updates = [];
 
@@ -1555,6 +1569,7 @@ export default {
 					cacheResult.missing.includes(it.item_code),
 				);
 
+				if (options.forceRefresh) vm.itemDetailsRequestCache.result = null;
 				const details = await vm.fetchItemDetails(itemsToFetch);
 				details.forEach((updItem) => {
 					const item = vm.displayedItems.find((it) => it.item_code === updItem.item_code);
@@ -1587,8 +1602,20 @@ export default {
 
 				vm.$nextTick(async () => {
 					updates.forEach(({ item, upd }) => Object.assign(item, upd));
+					// Sungas posa-0027: the tile's "available" comes from the stock coordinator, not item.actual_qty.
+					const baseEntries = [];
+					updates.forEach(({ item, upd }) => {
+						vm.captureBaseAvailability(item, upd.actual_qty);
+						if (upd.actual_qty !== undefined && upd.actual_qty !== null) {
+							baseEntries.push({ item_code: item.item_code, actual_qty: upd.actual_qty });
+						}
+					});
+					if (baseEntries.length) {
+						stockCoordinator.updateBaseQuantities(baseEntries, { source: "items-selector" });
+						vm.recomputeAvailabilityForCodes(baseEntries.map((e) => e.item_code));
+					}
 					updateLocalStockCache(details);
-					saveItemDetailsCache(vm.pos_profile.name, vm.active_price_list, details);
+					saveItemDetailsCache(vm.pos_profile.name, vm.sungas_details_cache_key, details);
 					if (
 						vm.pos_profile &&
 						vm.pos_profile.posa_local_storage &&
@@ -1607,9 +1634,14 @@ export default {
 			} catch (err) {
 				if (err.name !== "AbortError") {
 					console.error("Error fetching item details:", err);
+				} else {
+					vm._sungasRefreshAgain = vm._sungasRefreshAgain || options;
 				}
 			} finally {
 				vm.refreshInFlight = false;
+				const again = vm._sungasRefreshAgain;
+				vm._sungasRefreshAgain = null;
+				if (again) vm.$nextTick(() => vm.refreshPricesForVisibleItems(again));
 			}
 		},
 
@@ -2067,6 +2099,16 @@ export default {
 				placeholder.remove();
 			}
 			await this.add_item(item);
+		},
+		// Sungas posa-0045: one-tap cylinder refill or a naira amount of LPG.
+		async quickLpg(pick) {
+			const base = (this.items || []).find((i) => i.item_code === "LPG-REFILL");
+			if (!base) {
+				this.eventBus.emit("show_message", { title: __("LPG refill is not set up for this till."), color: "error" });
+				return;
+			}
+			this.qty = 1;
+			await this.add_item({ ...base, _sungas_pick: pick });
 		},
 		async add_item(item, options = {}) {
 			const { suppressNegativeWarning = false } = options;
@@ -2680,7 +2722,7 @@ export default {
 			};
 			const cacheResult = await getCachedItemDetails(
 				vm.pos_profile.name,
-				vm.active_price_list,
+				vm.sungas_details_cache_key,
 				itemCodes,
 				forceRefresh ? 0 : undefined,
 			);
@@ -2824,7 +2866,7 @@ export default {
 					});
 
 					updateLocalStockCache(details);
-					saveItemDetailsCache(vm.pos_profile.name, vm.active_price_list, details);
+					saveItemDetailsCache(vm.pos_profile.name, vm.sungas_details_cache_key, details);
 
 					if (
 						vm.pos_profile &&
@@ -4489,6 +4531,7 @@ export default {
 	},
 
 	computed: {
+		simpleTill: () => isSimpleTill(),
 		memoizedFormatCurrency() {
 			return (value, currency, precision) => {
 				const prec = precision ?? this.currency_precision ?? 2;
@@ -4719,6 +4762,10 @@ export default {
 		active_price_list() {
 			return this.customer_price_list || (this.pos_profile && this.pos_profile.selling_price_list);
 		},
+		// Sungas posa-0019: LPG tier rates depend on the customer, so cache item details per customer too.
+		sungas_details_cache_key() {
+			return `${this.active_price_list}|${this.customer || ""}`;
+		},
 		isLoadingOrSyncing() {
 			return this.loading || this.isBackgroundLoading || this.refreshInFlight;
 		},
@@ -4884,6 +4931,12 @@ export default {
 	},
 
 	async mounted() {
+		// Sungas posa-0018: refresh item list prices when an approved price change lands.
+		this._sungasOnPrices = () => {
+			clearTimeout(this._sungasPriceTimer);
+			this._sungasPriceTimer = setTimeout(() => this.get_items(true), 2000);
+		};
+		frappe.realtime?.on("sungas_prices_changed", this._sungasOnPrices);
 		this.$watch(
 			() => this.selectedCustomer,
 			(newCustomer) => {
@@ -4932,6 +4985,8 @@ export default {
 	},
 
 	beforeUnmount() {
+		frappe.realtime?.off("sungas_prices_changed", this._sungasOnPrices);
+		clearTimeout(this._sungasPriceTimer);
 		// Clear interval when component is destroyed
 		this.stopBackgroundSyncScheduler();
 

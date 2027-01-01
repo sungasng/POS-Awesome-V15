@@ -2,6 +2,42 @@
 
 All notable changes.
 
+Sungas posa-0056 — December 2026
+### ✨ Features
+- payment screen: the transfer reference now opens as a **pop-up** the first time a transfer amount is entered (last 6 digits of Session ID, or payer name; Skip or Save). A button under the payments, **Add transfer reference** / **Transfer ref: …**, reopens it. A transfer is recognised by the Mode of Payment name (transfer, bank, virtual, USSD; not card or POS), whatever its type
+
+Sungas posa-0055 — December 2026
+### 🐞 Bug Fixes
+- payment screen: the transfer reference boxes (posa-0054) now sit directly under the payment buttons, next to the transfer amount, instead of at the bottom of the panel below the receipt e-mail
+
+Sungas posa-0054 — December 2026
+### ✨ Features
+- payment screen: when a transfer payment has an amount, two boxes appear — **Transfer: last 6 digits of Session ID** (digits only, from the customer's transfer receipt) and **Transfer: payer name** (if there is no Session ID). They are saved on the POS Invoice (fields from Sungas 0084) and used by the Sungas bank reconciliation (R3) to match the bank credit. Optional; not shown for cash, card or returns
+
+Sungas posa-0052 — December 2026
+### 🐞 Bug Fixes
+- a cashier could not find a customer created earlier: searching by phone with a leading 0 (0907…) did not match numbers saved as 234…; customers created on another till, or not yet downloaded after login (8,500+ customers load in pages), were not found; and a search typed while the list was still downloading waited for the whole download
+- the customer search now matches 0… and 234… phone forms, searches straight away, and, when the till's saved list finds fewer than 20, also asks ERPNext (name, ID or phone; the till's customer groups only) and saves what it finds
+
+Sungas posa-0051 — December 2026
+### 🐞 Bug Fixes
+- after a shift closes the till goes to the POS Awesome page (`/app/pos-awesome`) instead of Home
+- an open till checks every 2 minutes, and whenever its tab is shown again, that its shift is still open (one field of one record, only while the till tab is on screen and online); a shift closed elsewhere (another tab, device or the ERPNext form) clears the till and sends the cashier to the POS Awesome page with "This shift has been closed"
+- the first POS visit after a login also clears the saved POS app files (service-worker caches), which could leave the item panel blank after an update — see `docs/features/04_till_per_user_and_shift_state.md`
+
+Sungas posa-0050 — December 2026
+### 🐞 Bug Fixes
+- the opening screen showed the till of the last user on the same browser: every login gets a new login id; the first POS visit after a login clears that browser's saved tills, open-shift data and customer list (unsent offline sales are kept) and sends the user to Home; saved tills belong to the user who saved them; ERPNext data always refreshes the till list
+- the server refuses to open a shift on a till the user is not assigned to
+
+Sungas posa-0049 — December 2026
+### ✨ Features
+- LMD till receipts keep the price the customer paid: on `LMD - <plant>` tills a line with LMD Paid Rate keeps it when it was the pricing plant's tier price between quote and payment (from the tier's change history); otherwise today's tier applies. Walk-in tills unchanged — see `docs/features/03_lmd_paid_price.md`
+
+Sungas posa-0048 — November 2026
+### 🐞 Bug Fixes
+- till tiles and the quantity limit now use stock available now (recorded less till sales not yet closed), so a plant cannot sell the same kg twice before the till closes — see `docs/features/02_stock_available_now.md`
+
 Release 15.18.0 — January 17, 2026
 ### ✨ Features
 - add multi-currency payment support with custom exchange rates 

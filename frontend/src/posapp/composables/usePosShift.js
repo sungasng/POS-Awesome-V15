@@ -54,20 +54,9 @@ export function usePosShift(openDialog) {
 						console.error("Failed to cache opening data", e);
 					}
 				} else {
-					const data = getOpeningStorage();
-					if (data) {
-						pos_profile.value = data.pos_profile;
-						pos_opening_shift.value = data.pos_opening_shift;
-						eventBus?.emit("register_pos_profile", data);
-						eventBus?.emit("set_company", data.company);
-						try {
-							frappe.realtime.emit("pos_profile_registered");
-						} catch (e) {
-							console.warn("Realtime emit failed", e);
-						}
-						console.info("LoadPosProfile (cached)");
-						return;
-					}
+					// Patch 0038: server says no open shift -- drop the saved (closed) shift, never sell on it.
+					clearOpeningStorage();
+					pos_opening_shift.value = null;
 					openDialog && openDialog();
 				}
 			})
@@ -148,10 +137,19 @@ export function usePosShift(openDialog) {
 					// DISABLED: Auto-open new shift - cashier must manually open
 					// check_opening_entry();
 					
-					// Redirect to desk after shift close
-					setTimeout(() => {
-						window.location.href = '/app';
-					}, 4000);
+					// Sungas posa-0043: a close that opened a variance case stays on screen until the cashier acts.
+					frappe.db.get_value("POS Closing Shift", r.message, "pos_variance_investigation")
+						.then((v) => {
+							const pvi = v?.message?.pos_variance_investigation;
+							if (!pvi) return setTimeout(() => (window.location.href = "/app/pos-awesome"), 4000);
+							frappe.msgprint({
+								title: __("Write your statement"),
+								indicator: "orange",
+								message: __("Your shift is closed. It has a large cash difference, so variance case <b>{0}</b> has been opened.<br><br>Write what happened, press <b>Save</b>, then <b>Sign my statement</b>. You can open your next shift now.", [pvi]),
+								primary_action: { label: __("Write my statement"), action: () => (window.location.href = `/app/pos-variance-investigation/${pvi}`) },
+							});
+						})
+						.catch(() => setTimeout(() => (window.location.href = "/app/pos-awesome"), 4000));
 				}
 			});
 	}

@@ -169,12 +169,26 @@ export const useCustomersStore = defineStore("customers", () => {
 					return true;
 				}
 
-				return searchParts.every((part) => values.some((value) => value.includes(part)));
+				return searchParts.every((part) => {
+					// Phones are stored as 234...; a cashier types 0...
+					const alt = /^0\d{3,}$/.test(part) ? "234" + part.slice(1) : null;
+					return values.some((value) => value.includes(part) || (alt && value.includes(alt)));
+				});
 			});
 		}
 
 		const offset = page.value * PAGE_SIZE;
-		const results = await collection.offset(offset).limit(PAGE_SIZE).toArray();
+		let results = await collection.offset(offset).limit(PAGE_SIZE).toArray();
+		// Customers created on another till, or not yet downloaded, are found on the server.
+		if (!append && normalizedTerm && normalizedTerm.length >= 3 && results.length < 20 && !isOffline()) {
+			const extra = await searchServer(normalizedTerm);
+			const have = new Set(results.map((c) => c.name));
+			const fresh = extra.filter((c) => !have.has(c.name));
+			if (fresh.length) {
+				await setCustomerStorage(fresh);
+				results = [...results, ...fresh];
+			}
+		}
 
 		if (append) {
 			customers.value = [...customers.value, ...results];
@@ -190,6 +204,21 @@ export const useCustomersStore = defineStore("customers", () => {
 		return results.length;
 	}
 
+	async function searchServer(term) {
+		const serializedProfile = getSerializedProfile(posProfile.value);
+		if (!serializedProfile) return [];
+		try {
+			const r = await frappe.call({
+				method: "posawesome.posawesome.api.customers.search_customers",
+				args: { pos_profile: serializedProfile, term },
+			});
+			return r.message || [];
+		} catch (e) {
+			console.error("Server customer search failed", e);
+			return [];
+		}
+	}
+
 	async function searchCustomers(term = "", append = false) {
 		if (!append) {
 			searchTerm.value = normalizeSearchTerm(term);
@@ -201,8 +230,8 @@ export const useCustomersStore = defineStore("customers", () => {
 	async function queueSearch(term) {
 		const normalized = normalizeSearchTerm(term);
 		if (isCustomerBackgroundLoading.value) {
+			// Search now (saved part + server) instead of waiting for the whole download; search again when it ends.
 			pendingCustomerSearch.value = normalized;
-			return null;
 		}
 		return searchCustomers(normalized, false);
 	}

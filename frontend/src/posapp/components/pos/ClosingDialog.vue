@@ -29,7 +29,19 @@
 
 			<v-card-text class="pa-0 white-background">
 				<v-container class="pa-6">
-					<v-row class="mb-6">
+					<!-- Sungas posa-0037: blind count -- expected amounts and shift totals show only after the count -->
+					<v-alert
+						v-if="countStage === 'count'"
+						type="info"
+						variant="tonal"
+						class="mb-4"
+						data-testid="blind-count-banner"
+					>
+						{{ recounted
+							? __("Recount: count the cash again and re-enter every amount. Your first count is kept.")
+							: __("Count the cash in the drawer and add up the POS slips and transfers. Enter what you counted for each payment type, then press Submit count. The expected amounts appear after that.") }}
+					</v-alert>
+					<v-row class="mb-6" v-if="countStage === 'review'">
 						<v-col cols="12" class="pa-1">
 							<div class="table-header mb-4">
 								<h4 class="text-h6 text-grey-darken-2 mb-1">
@@ -779,7 +791,7 @@
 							</div>
 
 							<v-data-table
-								:headers="headers"
+								:headers="countStage === 'count' ? baseHeaders : headers"
 								:items="dialog_data.payment_reconciliation"
 								item-key="mode_of_payment"
 								class="elevation-0 rounded-lg white-table"
@@ -790,6 +802,8 @@
 								<template v-slot:item.closing_amount="props">
 									<v-text-field
 										v-model="props.item.closing_amount"
+										:readonly="countStage === 'review'"
+										:data-testid="`closing-count-${props.item.mode_of_payment}`"
 										:rules="[closingAmountRule]"
 										:label="frappe._('Edit')"
 										single-line
@@ -804,8 +818,7 @@
 									></v-text-field>
 								</template>
 								<template v-slot:item.difference="{ item }">
-									{{ companyCurrencySymbol }}
-									{{ formatCurrency(calculateDifference(item)) }}
+									<span :data-testid="`closing-diff-${item.mode_of_payment}`">{{ differenceLabel(item) }}</span>
 								</template>
 								<template v-slot:item.opening_amount="{ item }">
 									{{ companyCurrencySymbol }}
@@ -821,6 +834,60 @@
 									</span>
 								</template>
 							</v-data-table>
+						</v-col>
+					</v-row>
+					<v-row class="mt-2" v-if="countStage === 'review'">
+						<v-col cols="12" class="pa-1">
+							<v-alert
+								v-if="hasVariance"
+								:type="varianceSeverity === 'block' ? 'error' : 'warning'"
+								variant="tonal"
+								density="comfortable"
+								class="mb-3"
+								data-testid="variance-banner"
+							>
+								<div class="text-subtitle-2">
+									{{ __("Difference") }}:
+									<span v-if="shortTotal" data-testid="variance-short-total">{{ __("Short") }} {{ companyCurrencySymbol }}{{ formatCurrency(shortTotal) }}</span>
+									<span v-if="shortTotal && overTotal"> · </span>
+									<span v-if="overTotal" data-testid="variance-over-total">{{ __("Over") }} {{ companyCurrencySymbol }}{{ formatCurrency(overTotal) }}</span>
+									- {{ __("total") }} {{ companyCurrencySymbol }}{{ formatCurrency(absVariance) }}
+									<span v-if="totalExpected > 0">
+										({{ formatFloat(variancePct, 2) }}%)
+									</span>
+								</div>
+								<div class="text-caption mt-1">
+									{{ varianceSeverity === 'block'
+										? __("The difference is large. Write what happened below and submit - your shift will close and a variance case opens for your statement. You can open your next shift straight away.")
+										: __("Please explain the variance below. Your remarks will be saved with the closing shift and reviewed by Accounts.") }}
+								</div>
+							</v-alert>
+							<v-textarea
+								v-model="dialog_data.variance_remarks"
+								:label="__('Variance Remarks (mandatory when variance is non-zero)')"
+								:placeholder="__('e.g. NGN 500 short - customer paid via transfer not recorded, will reconcile tomorrow')"
+								variant="outlined"
+								density="comfortable"
+								rows="3"
+								auto-grow
+								counter="500"
+								maxlength="500"
+								data-testid="variance-remarks-input"
+								:hint="__('Required when cash variance is non-zero. Will be reviewed by Accounts.')"
+								persistent-hint
+							></v-textarea>
+							<v-text-field
+								v-if="recounted && varianceSeverity === 'block'"
+								v-model="countWitness"
+								class="mt-3"
+								variant="outlined"
+								density="comfortable"
+								data-testid="recount-witness-input"
+								:label="__('Recount witnessed by (Plant Manager name) - required')"
+							></v-text-field>
+							<div v-if="recounted" class="text-caption mt-2" data-testid="first-count-note">
+								{{ __("First count kept for review:") }} {{ firstCountText }}
+							</div>
 						</v-col>
 					</v-row>
 				</v-container>
@@ -840,15 +907,42 @@
 					<span>{{ __("Close") }}</span>
 				</v-btn>
 				<v-btn
+					v-if="countStage === 'count'"
 					theme="dark"
-					@click="submit_dialog"
+					@click="submit_count"
 					class="pos-action-btn submit-action-btn"
 					size="large"
 					elevation="2"
+					data-testid="submit-count-btn"
 				>
-					<v-icon start>mdi-check-circle-outline</v-icon>
-					<span>{{ __("Submit") }}</span>
+					<v-icon start>mdi-calculator-variant-outline</v-icon>
+					<span>{{ __("Submit count") }}</span>
 				</v-btn>
+				<template v-else>
+					<v-btn
+						v-if="!recounted && varianceSeverity !== 'none'"
+						theme="dark"
+						@click="recount"
+						class="pos-action-btn cancel-action-btn"
+						size="large"
+						elevation="2"
+						data-testid="recount-btn"
+					>
+						<v-icon start>mdi-restore</v-icon>
+						<span>{{ __("Recount once") }}</span>
+					</v-btn>
+					<v-btn
+						theme="dark"
+						@click="submit_dialog"
+						class="pos-action-btn submit-action-btn"
+						size="large"
+						elevation="2"
+						data-testid="submit-closing-btn"
+					>
+						<v-icon start>mdi-check-circle-outline</v-icon>
+						<span>{{ __("Submit") }}</span>
+					</v-btn>
+				</template>
 			</v-card-actions>
 		</v-card>
 	</v-dialog>
@@ -860,6 +954,10 @@ export default {
 	mixins: [format],
 	data: () => ({
 		closingDialog: false,
+		countStage: "count",
+		recounted: false,
+		firstCount: null,
+		countWitness: "",
 		itemsPerPage: 20,
 		dialog_data: {},
 		pos_profile: "",
@@ -934,10 +1032,13 @@ export default {
 	}),
 	watch: {},
 
+
 	methods: {
 		handleKeydown(event) {
+			// Sungas posa-0039: Esc no longer closes the count screen.
 			if (event.key === "Escape" && this.closingDialog) {
-				this.close_dialog();
+				event.preventDefault();
+				event.stopPropagation();
 			}
 		},
 		close_dialog() {
@@ -945,7 +1046,67 @@ export default {
 			this.overview = null;
 			this.overviewLoading = false;
 		},
+		submit_count() {
+			const rows = this.dialog_data.payment_reconciliation || [];
+			const blank = rows.some((r) => r.closing_amount === "" || r.closing_amount === null ||
+				r.closing_amount === undefined || isNaN(parseFloat(r.closing_amount)));
+			if (blank) {
+				alert(this.__("Enter the counted amount for every payment type (0 if none)."));
+				return;
+			}
+			const counts = rows.map((r) => ({ mode_of_payment: r.mode_of_payment, closing_amount: Number(r.closing_amount) }));
+			if (!this.firstCount) {
+				this.firstCount = counts;
+			}
+			this.countStage = "review";
+			// Sungas posa-0039: every count is saved on the shift so closing the screen cannot wipe the first one.
+			frappe
+				.call("sungas.shift_controls.record_count", { opening_shift: this.openingShiftName(), counts })
+				.then((r) => {
+					if (r.message?.first?.length) {
+						this.firstCount = r.message.first;
+					}
+					if (r.message?.counts > 1) {
+						this.recounted = true;
+					}
+				})
+				.catch((e) => console.warn("Count not saved on server", e));
+		},
+		openingShiftName() {
+			const s = this.dialog_data?.pos_opening_shift;
+			return typeof s === "string" ? s : s?.name;
+		},
+		loadSavedCounts() {
+			const opening_shift = this.openingShiftName();
+			if (!opening_shift) return;
+			frappe
+				.call("sungas.shift_controls.get_counts", { opening_shift })
+				.then((r) => {
+					if (r.message?.counts > 0) {
+						this.recounted = true;
+						this.firstCount = r.message.first;
+					}
+				})
+				.catch((e) => console.warn("Saved counts not loaded", e));
+		},
+		differenceLabel(item) {
+			const d = this.calculateDifference(item);
+			const amt = `${this.companyCurrencySymbol} ${this.formatCurrency(Math.abs(d))}`;
+			if (Math.abs(d) < 0.01) return amt;
+			return d > 0 ? `${this.__("Short")} ${amt}` : `${this.__("Over")} ${amt}`;
+		},
+		recount() {
+			this.recounted = true;
+			this.countStage = "count";
+		},
 		submit_dialog() {
+			if (this.recounted && this.varianceSeverity === "block" && !(this.countWitness || "").trim()) {
+				alert(this.__("The difference is still large after the recount. Type the name of the Plant Manager who witnessed it."));
+				return;
+			}
+			this.dialog_data.sungas_recounted = this.recounted ? 1 : 0;
+			this.dialog_data.sungas_first_count = this.recounted ? this.firstCountText : "";
+			this.dialog_data.sungas_count_witness = (this.countWitness || "").trim();
 			const invalid = (this.dialog_data.payments || []).some((p) =>
 				isNaN(parseFloat(p.closing_amount)),
 			);
@@ -953,6 +1114,22 @@ export default {
 				alert(this.__("Invalid closing amount"));
 				return;
 			}
+			// Cashier-side guard: if variance is non-zero, require remarks.
+			// Backend (Sungas Close Policy hook) is the authority and will throw
+			// with the exact policy message if thresholds are breached without remarks.
+			const remarks = (this.dialog_data.variance_remarks || "").trim();
+			if (this.hasVariance && !remarks) {
+				alert(
+					this.__(
+						"Please enter Variance Remarks before submitting. Your shift has a variance of {0} ({1}%) and an explanation is required.",
+					)
+						.replace("{0}", this.formatCurrency(this.absVariance))
+						.replace("{1}", this.formatFloat(this.variancePct, 2)),
+				);
+				return;
+			}
+			// Pass remarks through (trimmed) so the backend stores a clean value.
+			this.dialog_data.variance_remarks = remarks;
 			this.eventBus.emit("submit_closing_pos", this.dialog_data);
 			this.closingDialog = false;
 		},
@@ -1217,8 +1394,7 @@ export default {
 				return closing ? this.__("N/A") : "0%";
 			}
 			const variance = (this.calculateDifference(item) / expected) * 100;
-			const prefix = variance > 0 ? "+" : variance < 0 ? "" : "";
-			return `${prefix}${this.formatFloat(variance, 2)}%`;
+			return `${this.formatFloat(Math.abs(variance), 2)}%`;
 		},
 		varianceClass(item) {
 			const expected = Number(item?.expected_amount) || 0;
@@ -1229,11 +1405,58 @@ export default {
 			if (!variance) {
 				return "variance-neutral";
 			}
-			return variance > 0 ? "variance-negative" : "variance-positive";
+			return variance > 0 ? "variance-negative" : "variance-over";
 		},
 	},
 
 	computed: {
+		// Sungas posa-0037: merged -- a second computed block silently dropped these (variance banner never showed).
+		varianceThresholds() {
+			// Defaults match Sungas Close Policy (warn 5k/0.5%, block 50k/2%).
+			// Cashier sees the textarea on ANY non-zero variance to encourage attestation;
+			// backend enforces real thresholds.
+			return {
+				warnAbs: 5000,
+				warnPct: 0.5,
+				blockAbs: 50000,
+				blockPct: 2,
+			};
+		},
+		totalExpected() {
+			const rows = this.dialog_data?.payment_reconciliation || [];
+			return rows.reduce((s, r) => s + (Number(r?.expected_amount) || 0), 0);
+		},
+		// Sungas posa-0039: shortages and overages are added up separately -- one never cancels the other.
+		shortTotal() {
+			const rows = this.dialog_data?.payment_reconciliation || [];
+			return rows.reduce((s, r) => s + Math.max(this.calculateDifference(r), 0), 0);
+		},
+		overTotal() {
+			const rows = this.dialog_data?.payment_reconciliation || [];
+			return rows.reduce((s, r) => s + Math.max(-this.calculateDifference(r), 0), 0);
+		},
+		absVariance() {
+			return this.shortTotal + this.overTotal;
+		},
+		variancePct() {
+			return this.totalExpected > 0 ? (this.absVariance / this.totalExpected) * 100 : 0;
+		},
+		firstCountText() {
+			return (this.firstCount || []).map((r) => `${r.mode_of_payment}: ${this.formatCurrency(r.closing_amount)}`).join(", ");
+		},
+		hasVariance() {
+			return this.absVariance >= 0.01;
+		},
+		varianceSeverity() {
+			const t = this.varianceThresholds;
+			if (this.absVariance >= t.blockAbs || this.variancePct >= t.blockPct) {
+				return "block";
+			}
+			if (this.absVariance >= t.warnAbs || this.variancePct >= t.warnPct) {
+				return "warn";
+			}
+			return "none";
+		},
 		companyCurrencySymbol() {
 			const currency =
 				this.overviewCompanyCurrency ||
@@ -1530,7 +1753,21 @@ export default {
 		this.headers = [...this.baseHeaders];
 		this.eventBus.on("open_ClosingDialog", (data) => {
 			this.closingDialog = true;
+			// Ensure variance_remarks is present so v-model works reactively
+			// (backend doc may not return the custom field if Sungas app not yet installed).
+			if (data && data.variance_remarks === undefined) {
+				data.variance_remarks = "";
+			}
+			// Sungas posa-0037: blind count -- start empty, nothing expected on screen.
+			(data?.payment_reconciliation || []).forEach((r) => {
+				r.closing_amount = "";
+			});
+			this.countStage = "count";
+			this.recounted = false;
+			this.firstCount = null;
+			this.countWitness = "";
 			this.dialog_data = data;
+			this.loadSavedCounts();
 			this.fetchOverview(data.pos_opening_shift);
 		});
 		this.eventBus.on("register_pos_profile", (data) => {
@@ -1827,6 +2064,11 @@ export default {
 .variance-negative {
 	background: rgba(211, 47, 47, 0.12);
 	color: #b71c1c;
+}
+
+.variance-over {
+	background: rgba(245, 124, 0, 0.14);
+	color: #e65100;
 }
 
 .variance-neutral {

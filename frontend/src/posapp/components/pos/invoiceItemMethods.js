@@ -1331,7 +1331,8 @@ export default {
 		if (!code || !warehouse) {
 			return null;
 		}
-		return `${code}::${warehouse}`;
+		// Sungas posa-0026: details (rate, UOM factor) depend on the customer and the unit too.
+		return `${code}::${warehouse}::${item?.uom || ""}::${this.customer || ""}`;
 	},
 	_getCachedItemDetail(key) {
 		if (!key) {
@@ -1414,8 +1415,15 @@ export default {
 			invoice_selling_price_list: this.invoice_doc?.selling_price_list || null,
 			item_before: this._buildPriceListSnapshot([item]),
 		};
+		// Sungas posa-0046: the cart stores copies, so find the quick-LPG line by the row it added.
+		const pick = item?._sungas_pick;
+		const before = pick ? new Set((this.items || []).map((l) => l.posa_row_id)) : null;
+		const keepNewLine = this.new_line;
+		if (pick) this.new_line = true; // a tap is always its own line
 		const res = await addItem(item, this);
+		if (pick) this.new_line = keepNewLine;
 		this.schedulePricingRuleApplication();
+		if (pick) await this.sungas_apply_pick(pick, item.item_code, before);
 		this._logPriceListDebug("add_item", {
 			...priceContext,
 			item_after: this._buildPriceListSnapshot([item]),
@@ -2263,6 +2271,8 @@ export default {
 				discount_percentage: flt(item.discount_percentage),
 				batch_no: item.batch_no,
 				posa_notes: item.posa_notes,
+				// Sungas posa-0023: cylinder the kg / amount line goes into (prints on receipt).
+				sungas_fill_into: item.sungas_fill_into,
 				posa_delivery_date: this.formatDateForBackend(item.posa_delivery_date),
 			};
 
@@ -2915,6 +2925,12 @@ export default {
 			return true;
 		}
 
+		// Sungas posa-0040: two cart lines of the same item (LPG kg + cylinders) must never swap
+		// uom / rate / amount -- when both sides carry a line id and it differs, it is a different line.
+		if ((posa_row_id && item.posa_row_id) || (name && item.name)) {
+			return false;
+		}
+
 		const coerce = (value) => value === true || value === 1 || value === "1";
 
 		if (is_free_item !== undefined && is_free_item !== null) {
@@ -3228,10 +3244,25 @@ export default {
 			// last gate before the cashier sees the Payments screen.)
 			try {
 				await this.apply_tier_pricing_to_cart();
+				const cylErr = this.lpgCylinderProblems();
+				if (cylErr.length) {
+					// Sungas posa-0033: open the line that needs "Fill into" and say why (detail was hidden).
+					if (this._cylProblemRowId) this.expanded = [this._cylProblemRowId];
+					this.eventBus.emit("show_message", {
+						title: __("Cylinder details needed"),
+						summary: __("Cylinder details needed"),
+						detail: cylErr.join(" "),
+						timeout: 10000,
+						color: "error",
+						groupId: "pay-cylinder",
+					});
+					return;
+				}
 				const missing = this.lpgRowsMissingTier ? this.lpgRowsMissingTier() : [];
 				if (missing.length) {
 					this.eventBus.emit("show_message", {
 						title: __("No tier rate"),
+						summary: __("No tier rate"),
 						detail: __(
 							"Items {0} have no LPG Outlet Price Tier configured for {1}. Cannot PAY.",
 							[missing.join(", "), this.customer],
@@ -4216,7 +4247,7 @@ export default {
 				const resolvedPriceList = message.customer_price_list || defaultPriceList;
 				vm.selected_price_list = resolvedPriceList;
 				vm.eventBus.emit("update_customer_price_list", resolvedPriceList);
-				vm.apply_cached_price_list(resolvedPriceList);
+				await vm.apply_cached_price_list(resolvedPriceList);
 			}
 		} catch (error) {
 			console.error("Failed to fetch customer details", error);
@@ -4233,12 +4264,39 @@ export default {
 	// Sungas Phase-5: fetch LPG Outlet Price Tier rates for every cart row
 	// in one round-trip, mutate item.rate in place, and emit a banner if any
 	// row has no tier configured for this customer.
+	// Sungas posa-0018: an approved price change re-prices the open cart and tells the cashier.
+	async sungas_reprice_open_cart() {
+		const items = this.items || [];
+		if (!this.customer || !items.length) return;
+		const before = new Map(items.map((it) => [it.posa_row_id || it.item_code, Number(it.rate)]));
+		await this.apply_tier_pricing_to_cart();
+		const changes = [];
+		items.forEach((it) => {
+			const old = before.get(it.posa_row_id || it.item_code);
+			if (old !== undefined && old !== Number(it.rate)) {
+				changes.push(
+					`${it.item_name || it.item_code}: ₦${old.toLocaleString()} → ₦${Number(it.rate).toLocaleString()}`,
+				);
+			}
+		});
+		if (changes.length) {
+			this.eventBus?.emit("show_message", {
+				title: __("Price changed: {0}", [changes.join(", ")]),
+				color: "warning",
+				groupId: "sungas-price-changed",
+			});
+		}
+	},
 	async apply_tier_pricing_to_cart() {
 		if (!this.customer) return { all_have_tier: false, skipped: "no-customer" };
 		const items = this.items || [];
 		if (!items.length) return { all_have_tier: true, rows: [] };
 
-		const payload = items.map((it) => ({ item_code: it.item_code, qty: it.qty }));
+		// Sungas posa-0024: tier bands are in kg (qty x cylinder size); one row back per cart line, in order.
+		const payload = items.map((it) => ({
+			item_code: it.item_code,
+			qty: Number(it.qty || 0) * Number(it.conversion_factor || 1),
+		}));
 		// eslint-disable-next-line no-console
 		console.log("[LPG-Tier] apply_tier_pricing_to_cart firing", {
 			customer: this.customer,
@@ -4273,8 +4331,8 @@ export default {
 		this._lpgTierByCode = new Map();
 		this._lpgNonTieredByCode = new Set();
 
-		rows.forEach((row) => {
-			const it = items.find((x) => x.item_code === row.item_code);
+		rows.forEach((row, idx) => {
+			const it = items[idx] && items[idx].item_code === row.item_code ? items[idx] : null;
 			if (!it) return;
 			// Sungas Phase-5: items with NO tier rows at all get parked
 			// in _lpgNonTieredByCode so the PAY-gate (lpgRowsMissingTier)
@@ -4286,11 +4344,23 @@ export default {
 				this._lpgTierByCode.set(row.item_code, row);
 				// Use the framework-blessed setter so Vue picks up the
 				// change without re-shaping the item proxy.
-				if (Number(it.rate) !== Number(row.rate)) {
-					this.setFormatedQty(it, "rate", null, false, row.rate);
-					this.setFormatedQty(it, "price_list_rate", null, false, row.rate);
+				// Sungas posa-0023: tier rate is per kg; a cylinder unit costs kg rate x size.
+				const unitRate = Math.round(Number(row.rate) * Number(it.conversion_factor || 1) * 100) / 100;
+				if (Number(it.rate) !== unitRate || Number(it.base_rate) !== unitRate) {
+					// Sungas posa-0028: write price fields directly. setFormatedQty is the QTY helper: it set stock_qty
+					// from the price (1,655 kg reserved per line -> "LPG has only 0 in stock"), and calc_item_price then
+					// restored the old base_rate (Retail 1,700). Single currency (NGN), so base = selected.
+					const perKg = Math.round(Number(row.rate) * 100) / 100;
+					it.price_list_rate = unitRate;
+					it.rate = unitRate;
+					it.base_price_list_rate = unitRate;
+					it.base_rate = unitRate;
+					it.original_base_rate = perKg;
+					it.original_base_price_list_rate = perKg;
+					this.calc_item_price(it);
 				}
-				const newAmount = Math.round(Number(row.rate) * Number(it.qty || 0) * 100) / 100;
+				this.calc_stock_qty(it, it.qty);
+				const newAmount = Math.round(unitRate * Number(it.qty || 0) * 100) / 100;
 				// Sungas Phase-5: only auto-fill posa_amount_due when it's
 				// missing or BELOW the goods value. If the cashier typed a
 				// higher amount in the Total Amount field (a valid cash
@@ -4299,7 +4369,7 @@ export default {
 				// helper also calls calc_stock_qty which would corrupt
 				// the row's stock_qty.
 				const currentAmount = Number(it.posa_amount_due) || 0;
-				if (currentAmount < newAmount) {
+				if (currentAmount < newAmount || Number(it.conversion_factor || 1) !== 1) {
 					it.posa_amount_due = newAmount;
 				}
 			} else {
@@ -4332,6 +4402,24 @@ export default {
 	// Sungas Phase-5: only flags TIERED items missing a tier. Non-tiered
 	// items (cylinders, regulators, cookers, accessories) sit in
 	// _lpgNonTieredByCode and don't block PAY.
+	// Sungas posa-0023: cylinder lines are whole cylinders; kg lines must say which cylinder they go into.
+	lpgCylinderProblems() {
+		const out = [];
+		this._cylProblemRowId = null;
+		(this.items || []).forEach((it) => {
+			const hasCyl = (it.item_uoms || []).some((u) => String(u.uom || "").endsWith(" Cyl"));
+			if (!hasCyl) return;
+			const cf = Number(it.conversion_factor || 1);
+			const before = out.length;
+			if (cf !== 1 && !Number.isInteger(Number(it.qty))) {
+				out.push(__("{0}: enter a whole number of {1} cylinders.", [it.item_name, it.uom]));
+			} else if (cf === 1 && !it.sungas_fill_into) {
+				out.push(__("{0} ({1} kg): in the opened line pick 'Fill into (cylinder)'.", [it.item_name, it.qty]));
+			}
+			if (out.length > before && !this._cylProblemRowId) this._cylProblemRowId = it.posa_row_id;
+		});
+		return out;
+	},
 	lpgRowsMissingTier() {
 		const items = this.items || [];
 		if (!items.length) return [];
@@ -4663,6 +4751,15 @@ export default {
 		if (typeof this.$forceUpdate === "function") {
 			this.$forceUpdate();
 		}
+		// Sungas posa-0027: price-list rates (often a cached Retail rate) must never be the last word;
+		// re-apply the customer's tier so 1,480 isn't overwritten by 1,700 (x50 = 85,000 per cylinder).
+		if (this.customer && Array.isArray(this.items) && this.items.length) {
+			try {
+				await this.apply_tier_pricing_to_cart();
+			} catch (error) {
+				console.error("apply_tier_pricing_to_cart failed", error);
+			}
+		}
 	},
 	// Update additional discount amount based on percentage
 	update_discount_umount() {
@@ -4684,11 +4781,48 @@ export default {
 	},
 
 	// Update UOM (unit of measure) for an item and recalculate prices
+	// Sungas posa-0045: finish a quick LPG tap -- set the cylinder size, or work out the kg from a naira amount.
+	async sungas_apply_pick(pick, itemCode, before) {
+		let line = null;
+		for (let i = 0; i < 20 && !line; i++) {
+			line = (this.items || []).find((l) => l.item_code === itemCode && !before.has(l.posa_row_id));
+			if (!line) await new Promise((r) => setTimeout(r, 50));
+		}
+		if (!line) return;
+		delete line._sungas_pick;
+		if (pick.uom) {
+			await this.calc_uom(line, pick.uom);
+			return;
+		}
+		// Part fill: the pad already says which cylinder it goes into.
+		if (pick.fill_into) line.sungas_fill_into = pick.fill_into;
+		let kg = this.flt(pick.kg, 3);
+		if (!kg) {
+			if (this.customer) await this.apply_tier_pricing_to_cart();
+			const rate = this.flt(line.rate);
+			if (!rate) {
+				this.eventBus.emit("show_message", { title: __("Pick the customer first so the kg price is known."), color: "warning" });
+				return;
+			}
+			kg = this.flt(this.flt(pick.amount) / rate, 3);
+		}
+		this.setFormatedQty(line, "qty", 3, false, kg);
+		if (this.customer) await this.apply_tier_pricing_to_cart();
+		this.eventBus.emit("show_message", {
+			title: __("{0} kg into {1} added.", [kg, (pick.fill_into || "").replace("kg Cyl", " kg cylinder")]),
+			color: "info",
+		});
+	},
+
 	calc_uom(item, value) {
 		if (!item) {
 			return;
 		}
-		return this.queueItemTask(item, "calc_uom", () => calcUom(item, value, this));
+		// Sungas posa-0024: after a size change, price the line from the customer's kg tier.
+		return this.queueItemTask(item, "calc_uom", async () => {
+			await calcUom(item, value, this);
+			if (this.customer) await this.apply_tier_pricing_to_cart();
+		});
 	},
 
 	// Calculate stock quantity for an item (simplified - validation handled centrally)

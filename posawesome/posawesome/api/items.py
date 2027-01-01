@@ -19,7 +19,7 @@ from frappe.utils import cint, cstr, flt, get_datetime, nowdate
 from frappe.utils.background_jobs import enqueue
 from frappe.utils.caching import redis_cache
 
-from .item_fetchers import ItemDetailAggregator, get_batches
+from .item_fetchers import ItemDetailAggregator, get_batches, open_till_qty
 from .utils import (
     HAS_VARIANTS_EXCLUSION,
     expand_item_groups,
@@ -150,7 +150,9 @@ def get_stock_availability(item_code, warehouse):
         .run(as_dict=True)
     )
 
-    return flt(rows[0].actual_qty) if rows else 0.0
+    # Sungas posa-0048: available now = recorded less till sales not yet closed.
+    recorded = flt(rows[0].actual_qty) if rows else 0.0
+    return recorded - open_till_qty(warehouses, [item_code]).get(item_code, 0)
 
 
 @frappe.whitelist()
@@ -223,7 +225,8 @@ def get_bulk_stock_availability(items):
         )
 
         rows = query.run(as_dict=True)
-        qty_map = {r.item_code: flt(r.actual_qty) for r in rows}
+        held = open_till_qty(target_warehouses, item_code_list)  # Sungas posa-0048
+        qty_map = {r.item_code: flt(r.actual_qty) - held.get(r.item_code, 0) for r in rows}
 
         for code in item_codes:
             results[(code, warehouse, "")] = qty_map.get(code, 0.0)
@@ -990,8 +993,12 @@ def get_item_detail(item, doc=None, warehouse=None, price_list=None, company=Non
         doc,
         overwrite_warehouse=False,
     )
-    if item.get("is_stock_item") and warehouse:
+    # Sungas posa-0024: stock + warehouse always from the till's warehouse (not the item default, e.g. Stores - SCL).
+    is_stock_item = cint(frappe.db.get_value("Item", item_code, "is_stock_item"))
+    res["is_stock_item"] = is_stock_item
+    if is_stock_item and warehouse:
         res["actual_qty"] = get_stock_availability(item_code, warehouse)
+        res["warehouse"] = warehouse
     res["max_discount"] = max_discount
     res["batch_no_data"] = batch_no_data
     res["serial_no_data"] = serial_no_data

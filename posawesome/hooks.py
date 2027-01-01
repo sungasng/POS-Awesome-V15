@@ -17,6 +17,8 @@ app_license = "GPLv3"
 # app_include_js = "/assets/posawesome/js/posawesome.js"
 _asset_version = get_build_version()
 
+on_session_creation = ["posawesome.posawesome.api.login_marker.on_session_creation"]
+
 app_include_js = [
     f"/assets/posawesome/dist/js/loader.js?v={_asset_version}",
     f"/assets/posawesome/js/posa_kg_calculator.js?v={_asset_version}",

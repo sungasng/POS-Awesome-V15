@@ -13,6 +13,7 @@ import "../sw-updater.js"; // Initialize service worker auto-updater
 import * as components from "vuetify/components";
 import * as directives from "vuetify/directives";
 import Home from "./Home.vue";
+import { initPromise, clearOpeningStorage, getOpeningStorage, setOpeningDialogStorage, clearCustomerStorage } from "../offline/index.js";
 import { attachProfilerHelpers, initLongTaskObserver, isPerfEnabled } from "./utils/perf.js";
 
 attachProfilerHelpers();
@@ -33,7 +34,52 @@ frappe.PosApp.posapp = class {
 	constructor({ parent }) {
 		this.$parent = $(document);
 		this.page = parent?.page || parent;
+		this.start();
+	}
+	async start() {
+		// First POS visit after a login: drop the previous user's saved tills and send the user to Home.
+		const loginId = (document.cookie.match(/(?:^|; )posa_login_id=([^;]*)/) || [])[1];
+		if (loginId && localStorage.getItem("posa_seen_login_id") !== loginId) {
+			try {
+				await initPromise;
+				clearOpeningStorage();
+				setOpeningDialogStorage(null);
+				await clearCustomerStorage();
+				// Saved app files from before an update can leave half the screen blank.
+				if (window.caches) {
+					for (const k of await caches.keys()) {
+						if (k.startsWith("posawesome-cache-") || k === "api-cache" || k === "assets-cache") await caches.delete(k);
+					}
+				}
+			} catch (e) {
+				console.error("Failed to refresh POS cache after login", e);
+			}
+			localStorage.setItem("posa_seen_login_id", loginId);
+			window.location.replace("/app");
+			return;
+		}
 		this.make_body();
+		this.watch_shift();
+	}
+	watch_shift() {
+		// A shift closed elsewhere (another tab, device or the ERPNext form) must not leave this till open for sales.
+		const check = () => {
+			if (document.hidden || !navigator.onLine || frappe.get_route()[0] !== "posapp") return;
+			const open = getOpeningStorage()?.pos_opening_shift?.name;
+			if (!open) return;
+			// One field from one row: light enough for every open till.
+			frappe.db
+				.get_value("POS Opening Shift", open, "status")
+				.then((r) => {
+					if (r.message?.status === "Open") return;
+					clearOpeningStorage();
+					frappe.show_alert({ message: __("This shift has been closed. Open a new shift to sell."), indicator: "orange" });
+					setTimeout(() => window.location.replace("/app/pos-awesome"), 2500);
+				})
+				.catch(() => {});
+		};
+		document.addEventListener("visibilitychange", check);
+		setInterval(check, 120000);
 	}
 	make_body() {
 		this.$el = this.$parent.find(".main-section");

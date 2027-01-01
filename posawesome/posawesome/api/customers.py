@@ -72,6 +72,10 @@ def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, m
         customer_groups = get_customer_groups(pos_profile)
         if customer_groups:
             filters["customer_group"] = ["in", customer_groups]
+        # Sungas posa-0058: the till keeps only its own plant's customers; others are found by search.
+        territories = _till_territories(pos_profile.get("name"))
+        if territories:
+            filters["territory"] = ["in", territories]
 
         if modified_after:
             try:
@@ -107,12 +111,41 @@ def get_customer_names(pos_profile, limit=None, offset=None, start_after=None, m
 
 
 @frappe.whitelist()
+def search_customers(pos_profile, term, limit=20):
+    """Sungas posa-0052: the till's saved list can miss customers created on another till or not yet downloaded."""
+    pos_profile = json.loads(pos_profile) if isinstance(pos_profile, str) else pos_profile
+    term = (term or "").strip()
+    if len(term) < 3:
+        return []
+    filters = {"disabled": 0}
+    customer_groups = get_customer_groups(pos_profile)
+    if customer_groups:
+        filters["customer_group"] = ["in", customer_groups]
+    like = f"%{term}%"
+    or_filters = [["customer_name", "like", like], ["name", "like", like], ["mobile_no", "like", like]]
+    digits = "".join(ch for ch in term if ch.isdigit())
+    if len(digits) >= 4 and digits.startswith("0"):
+        or_filters.append(["mobile_no", "like", f"%234{digits[1:]}%"])
+    return frappe.get_all(
+        "Customer",
+        filters=filters,
+        or_filters=or_filters,
+        fields=["name", "mobile_no", "email_id", "tax_id", "customer_name", "primary_address"],
+        order_by="modified desc",
+        limit_page_length=min(int(limit or 20), 50),
+    )
+
+
+@frappe.whitelist()
 def get_customers_count(pos_profile):
     pos_profile = json.loads(pos_profile)
     filters = {"disabled": 0}
     customer_groups = get_customer_groups(pos_profile)
     if customer_groups:
         filters["customer_group"] = ["in", customer_groups]
+    territories = _till_territories(pos_profile.get("name"))
+    if territories:
+        filters["territory"] = ["in", territories]
     return frappe.db.count("Customer", filters)
 
 
@@ -186,6 +219,22 @@ def get_customer_info(customer):
     return res
 
 
+def _till_territories(pos_profile_name):
+    """Sungas posa-0044: territories a till may create customers in (POS Territory Table, else the till's plant)."""
+    if not pos_profile_name:
+        return []
+    if frappe.db.exists("DocType", "POS Territory Table"):
+        rows = frappe.get_all(
+            "POS Territory Table",
+            filters={"parent": pos_profile_name, "parenttype": "POS Profile"},
+            pluck="territory",
+        )
+        if rows:
+            return rows
+    plant = (frappe.db.get_value("POS Profile", pos_profile_name, "warehouse") or "").rsplit(" - ", 1)[0]
+    return [plant] if plant and frappe.db.exists("Territory", plant) else []
+
+
 @frappe.whitelist()
 def create_customer(
     customer_name,
@@ -225,50 +274,51 @@ def create_customer(
             frappe.log_error(f"Error formatting birthday: {birthday}", "POS Awesome")
 
     if method == "create":
-        is_exist = frappe.db.exists("Customer", {"customer_name": customer_name})
-        if pos_profile.get("posa_allow_duplicate_customer_names") or not is_exist:
-            customer = frappe.get_doc(
-                {
-                    "doctype": "Customer",
-                    "customer_name": customer_name,
-                    "posa_referral_company": company,
-                    "tax_id": tax_id,
-                    "mobile_no": mobile_no,
-                    "email_id": email_id,
-                    "posa_referral_code": referral_code,
-                    "posa_birthday": formatted_birthday,
-                    "customer_type": customer_type,
-                    "gender": gender,
-                }
-            )
-            if customer_group:
-                customer.customer_group = customer_group
-            else:
-                customer.customer_group = "All Customer Groups"
-            if territory:
-                customer.territory = territory
-            else:
-                customer.territory = "All Territories"
-
-            customer.save()
-
-            if address_line1 or city:
-                args = {
-                    "name": f"{customer.customer_name} - Shipping",
-                    "doctype": "Customer",
-                    "customer": customer.name,
-                    "address_line1": address_line1 or "",
-                    "address_line2": "",
-                    "city": city or "",
-                    "state": "",
-                    "pincode": "",
-                    "country": country or "",
-                }
-                make_address(json.dumps(args))
-
-            return customer
+        allowed = _till_territories(pos_profile.get("name"))
+        if allowed and territory not in allowed:
+            territory = allowed[0]
+        # Names may repeat, even at the same plant; Sungas (patch 0062) refuses a mobile number
+        # or email that already belongs to another customer, and says who it belongs to.
+        customer = frappe.get_doc(
+            {
+                "doctype": "Customer",
+                "customer_name": customer_name,
+                "posa_referral_company": company,
+                "tax_id": tax_id,
+                "mobile_no": mobile_no,
+                "email_id": email_id,
+                "posa_referral_code": referral_code,
+                "posa_birthday": formatted_birthday,
+                "customer_type": customer_type,
+                "gender": gender,
+            }
+        )
+        if customer_group:
+            customer.customer_group = customer_group
         else:
-            frappe.throw(_("Customer already exists"))
+            customer.customer_group = "All Customer Groups"
+        if territory:
+            customer.territory = territory
+        else:
+            customer.territory = "All Territories"
+
+        customer.save()
+
+        if address_line1 or city:
+            args = {
+                "name": f"{customer.customer_name} - Shipping",
+                "doctype": "Customer",
+                "customer": customer.name,
+                "address_line1": address_line1 or "",
+                "address_line2": "",
+                "city": city or "",
+                "state": "",
+                "pincode": "",
+                "country": country or "",
+            }
+            make_address(json.dumps(args))
+
+        return customer
 
     elif method == "update":
         customer_doc = frappe.get_doc("Customer", customer_id)
