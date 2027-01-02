@@ -17,9 +17,15 @@ class LPGPriceChangeRequest(Document):
     def after_insert(self):
         # posa-0060b: no Plant Manager for this territory -> straight to Head of Sales (the workflow itself
         # only allows a Plant Manager to move it, so the step is skipped here and recorded on the request).
-        if self.workflow_state == "Pending Plant Manager" and not plant_manager_of(self.territory):
+        # posa-0065: raised by that plant's own Plant Manager -> the PM step is already satisfied.
+        pm = plant_manager_of(self.territory)
+        raised_by = self.get("requester") or self.owner
+        if self.workflow_state == "Pending Plant Manager" and (not pm or pm == raised_by):
             self.db_set("workflow_state", "Pending Head of Sales")
-            self.add_comment("Info", "No Plant Manager for this territory: sent straight to the Head of Sales.")
+            if pm:
+                self.db_set({"plant_manager": pm, "plant_manager_approved_on": now()})
+            self.add_comment("Info", "Raised by the Plant Manager: sent straight to the Head of Sales." if pm
+                             else "No Plant Manager for this territory: sent straight to the Head of Sales.")
             if "sungas" in frappe.get_installed_apps():
                 frappe.enqueue("sungas.utils.bell.ring_workflow", queue="short", doctype=self.doctype, name=self.name,
                                state="Pending Head of Sales", actor=frappe.session.user, enqueue_after_commit=True)
