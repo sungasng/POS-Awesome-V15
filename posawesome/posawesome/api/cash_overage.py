@@ -27,13 +27,13 @@ from frappe.utils import flt
 TOLERANCE = 0.01
 
 
-CASH_STEP = 100
+CASH_STEP = 50
 
 
 def cash_rounding(doc, line_overage=0.0) -> float:
-    """Sungas posa-0031: no change is given for cash, so the cash part is rounded UP to the next N100.
+    """Sungas posa-0031: no change is given for cash, so the cash part is rounded UP to the next N50 (posa-0063; was N100).
 
-    Only the cash part rounds (transfer / card pay exact). The surplus (< N100) is kept as rounding
+    Only the cash part rounds (transfer / card pay exact). The surplus (< N50) is kept as rounding
     income; anything beyond it is real change and is left alone.
     """
     payments = getattr(doc, "payments", None) or []

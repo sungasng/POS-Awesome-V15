@@ -23,7 +23,7 @@
 					class="mx-1 mb-1 text-body-2"
 					data-testid="cash-rounding-notice"
 				>
-					{{ __("Cash is rounded up to the nearest ₦100; no change is given and the rounded amount cannot be claimed. Ask the customer to pay by transfer or card to pay the exact amount.") }}
+					{{ __("Cash is rounded up to the nearest ₦50; no change is given and the rounded amount cannot be claimed. Ask the customer to pay by transfer or card to pay the exact amount.") }}
 				</v-alert>
 				<v-row v-if="invoice_doc" class="pa-1" dense>
 					<v-col cols="7">
@@ -1803,7 +1803,7 @@ export default {
 					return;
 				}
 				// Sungas posa-0034: split payments are fine -- the old "cash alone must cover the total" check
-				// blocked cash + POS + transfer. Cash part is rounded UP to the next N100 (no coins change).
+				// blocked cash + POS + transfer. Cash part is rounded UP to the next N50 (no coins change).
 				if (!this.invoice_doc.is_return) {
 					this.sungasRoundCashPart();
 				}
@@ -2174,13 +2174,13 @@ export default {
     	console.log("Clicked button text:", clickedButton);
     
     	// Determine total amount based on payment type
-    	// Sungas posa-0031: Cash rounds UP to the next N100
+    	// Sungas posa-0031: Cash rounds UP to the next N50
     	let totalAmount;
 		const clickedMode = this.invoice_doc.payments.find((p) => p.mode_of_payment === clickedButton);
 		// Sungas posa-0035: by name -- every row arrives typed "Cash" (POS / Transfer too).
 		const isCashPayment = this.isCashLikePayment(clickedMode || { mode_of_payment: clickedButton });
 		if (isCashPayment && !isReturn) {
-			// Sungas posa-0031: no change for cash -> round UP to the next N100 (kept as rounding income).
+			// Sungas posa-0031: no change for cash -> round UP to the next N50 (kept as rounding income).
 			const grandTotal = this.invoice_doc.grand_total || 0;
 			totalAmount = this.sungasRoundCash(grandTotal);
        		 // Update rounded_total for display
@@ -2232,7 +2232,7 @@ export default {
 			this.invoice_doc.payments.forEach((payment) => {
 				if (payment.idx === idx && payment.amount === 0 && this.diff_payment > 0) {
 					let amount = this.diff_payment;
-					// Sungas posa-0031: only the cash part rounds UP to the next N100.
+					// Sungas posa-0031: only the cash part rounds UP to the next N50.
 					if (this.isCashLikePayment(payment) && !isReturn) {
 						amount = this.sungasRoundCash(amount);
 						const extra = Math.round((amount - this.diff_payment) * 100) / 100;
@@ -2267,13 +2267,13 @@ export default {
 			if (needed <= 0) return;
 			const required = this.sungasRoundCash(needed);
 			const p = cash[0];
-			if (this.flt(p.amount) < required && this.flt(p.amount) > needed - 100) {
+			if (this.flt(p.amount) < required && this.flt(p.amount) > needed - 50) {
 				p.amount = required;
 				if (p.base_amount !== undefined) {
 					p.base_amount = this.flt(required * (this.invoice_doc.conversion_rate || 1), this.currency_precision);
 				}
 				this.eventBus.emit("show_message", {
-					title: __("Cash rounded up to {0} (next N100, no change)", [this.formatCurrency(required)]),
+					title: __("Cash rounded up to {0} (next N50, no change)", [this.formatCurrency(required)]),
 					color: "info",
 				});
 			}
@@ -2285,7 +2285,7 @@ export default {
 		},
 		sungasRoundCash(value) {
 			const v = Math.round(Number(value || 0) * 100) / 100;
-			return v <= 0 ? v : Math.ceil(v / 100) * 100;
+			return v <= 0 ? v : Math.ceil(v / 50) * 50;
 		},
 		// Clear all payment amounts
 		clear_all_amounts() {
@@ -3014,7 +3014,7 @@ export default {
 
 			if (amount_to_pay <= 0) return [];
 
-			// Sungas posa-0034: cash suggestions start at the next N100 (cash part never needs coins).
+			// Sungas posa-0034: cash suggestions start at the next N50 (cash part never needs coins).
 			if (this.isCashLikePayment(payment) && !this.invoice_doc.is_return) {
 				const req = this.sungasRoundCash(amount_to_pay - (this.flt(this.invoice_doc.rounding_adjustment) || 0));
 				const more = getSmartTenderSuggestions(req, currency).filter((x) => x > req && x % 100 === 0);
